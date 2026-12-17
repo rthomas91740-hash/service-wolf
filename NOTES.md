@@ -15,3 +15,11 @@ Checked against restoration_hq on 12-16: `Trip.stopPoint` exists, and idling eve
 - [ ] Install in restoration_hq and check Live data on a real day. Its zones are vendor/office types, not customer sites, so many stops may show as "Unplanned".
 - [ ] Confirm the Drive item appears and saves a check-in on Randy's phone.
 - [ ] Demo uses **Sample data**. Never show another customer's live data in a demo.
+
+## 2026-12-16 guide PDF (Claude)
+- Randy asked for a PDF of what everything is, what it means, why it's useful, how to make a PDF, plus ROI.
+- `marketing/Service Wolf - Guide (DRAFT).pdf`, 12 pages, sample data only, no pricing. ROI page: 6-van example ≈ $1,356/mo with a blank "Your fleet" column.
+- Rebuild: run the preview server, `node marketing/take-shots.js`, then print `marketing/guide.html` with Chrome headless (`--print-to-pdf`, `--no-pdf-header-footer`).
+- `marketing/` is kept out of the public repo (.gitignore).
+- [ ] Randy reviews the draft. Once approved, copy it without "(DRAFT)" to Desktop `1 Fleet Wolf\Sales & Leads\Pitch Decks`.
+- Build 2026-12-16c: Print / PDF opens a clean window (no MyGeotab menus in the PDF).
