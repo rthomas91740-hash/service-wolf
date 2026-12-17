@@ -2,7 +2,7 @@
 
 A MyGeotab add-in by Fleet Wolf that proves every service call from the truck's own GPS, plus a Geotab Drive screen for techs to check in and out of jobs.
 
-**Live page:** https://rthomas91740-hash.github.io/Service-Wolf/index.html (opens on sample data outside MyGeotab)
+**Live page:** https://rthomas91740-hash.github.io/service-wolf/index.html (opens on sample data outside MyGeotab)
 
 ## What it shows (MyGeotab: Service Wolf)
 - **Today's board:** calls, % arrived in zone, average time on site, idle at job sites (with an estimated fuel cost), phone check-in rate. A day-at-a-glance timeline per tech, a "Needs a look" list, and every stop in a table.

@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "items": [
     {
-      "url": "https://rthomas91740-hash.github.io/Service-Wolf/index.html",
+      "url": "https://rthomas91740-hash.github.io/service-wolf/index.html",
       "path": "ActivityLink",
       "category": "AddIns",
       "menuName": {
@@ -12,7 +12,7 @@
       }
     },
     {
-      "url": "https://rthomas91740-hash.github.io/Service-Wolf/index.html",
+      "url": "https://rthomas91740-hash.github.io/service-wolf/index.html",
       "path": "DriveAppLink/",
       "menuName": {
         "en": "Job Check-in"
