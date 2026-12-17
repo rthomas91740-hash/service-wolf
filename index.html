@@ -14,7 +14,7 @@
 // Geotab Drive runs this script before the page markup exists, so nothing touches the page until initialize/focus.
 (function () {
   'use strict';
-  var BUILD = '2026-12-16b';
+  var BUILD = '2026-12-16c';
   var ADDIN_ID = 'ayx96TFBWRo26zyDAJ40mVg'; // fixed id for this add-in's saved check-ins (AddInData). Not a secret.
   var LOGO_URL = 'https://rthomas91740-hash.github.io/service-wolf/logo.png';
   var MIN = 60000, HOUR = 3600000, DAY = 86400000, FT_PER_DEG = 364000, ASSOC_FT = 2640;
@@ -808,6 +808,24 @@
       '<div class="foot"><span>Arrival and departure times are recorded automatically by the vehicle\'s GPS tracking device, not entered by hand.</span><span>Service Wolf by Fleet Wolf · www.fleetwolf.com</span></div></div></div>';
   }
 
+  // ---------- Print / PDF ----------
+  // Inside MyGeotab a plain window.print() would include MyGeotab's own menus, so the report is printed
+  // from a clean window that holds only this add-in's styles and the current view (or just the proof report).
+  function printView() {
+    var paper = P.tab === 'proof' ? document.querySelector('#swApp .sw-paper') : null;
+    var body = paper ? paper.outerHTML : ($('sw-view') ? $('sw-view').innerHTML : '');
+    var css = ($('swStyle') && $('swStyle').textContent) || '';
+    var w = null; try { w = window.open('', '_blank'); } catch (e) { }
+    if (!w) return window.print();
+    var title = paper ? 'Proof of Service - ' + (siteSel && document.querySelector('#swApp [data-act=site] option:checked') ? document.querySelector('#swApp [data-act=site] option:checked').textContent.replace(/ \(\d+\)$/, '') : '') : 'Service Wolf - ' + P.day;
+    w.document.open();
+    w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' + css +
+      '\n@page{margin:0.45in}body{margin:0;background:' + (paper ? '#fff' : '#06131f') + '}#swApp{min-height:0;max-width:none;padding:' + (paper ? '0' : '16px') + ';background:' + (paper ? '#fff' : 'var(--night)') + ';-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+      '.sw-paper{box-shadow:none;margin:0 auto;max-width:none}.sw-noprint,.sw-mstyle{display:none!important}.sw-scroll{max-height:none!important;overflow:visible!important}.sw-flags{max-height:none!important}</style></head><body><div id="swApp">' + body + '</div>' +
+      '<script>window.onload=function(){setTimeout(function(){window.focus();window.print();},500)}<\/script></body></html>');
+    w.document.close();
+  }
+
   // ---------- CSV ----------
   function csv() {
     var list = visible(), head = ['Date', 'Tech', 'Truck', 'Job site', 'Arrived', 'Departed', 'Minutes on site', 'Zone', 'Feet outside zone', 'Idle minutes', 'Check-in', 'Check-in status', 'Work order', 'Check-out'];
@@ -927,7 +945,7 @@
         var a = act.dataset.act;
         if (a === 'd-in' || a === 'd-out') return driveCheck(a === 'd-in' ? 'in' : 'out');
         if (a === 'refresh') return load(true);
-        if (a === 'print') return window.print();
+        if (a === 'print') return printView();
         if (a === 'csv') return csv();
         if (a === 'phone') { phoneOpen = true; DR.started = false; return render(); }
         if (a === 'proof-site') { siteSel = act.dataset.site; P.tab = 'proof'; savePrefs(); return render(); }
