@@ -10,7 +10,8 @@ Randy's asks (12-16, for the 12-17 service customer demo):
 Checked against restoration_hq on 12-16: `Trip.stopPoint` exists, and idling events end right at `nextTripStart`, so idle-during-stop overlap works.
 
 ## Open
-- [ ] Randy creates the GitHub repo `service-wolf` (public, Pages on main / root), then Claude pushes.
+- [x] Repo `service-wolf` created by Randy; pushed 12-16.
+- [ ] Randy turns on GitHub Pages (Settings → Pages → main / root).
 - [ ] Install in restoration_hq and check Live data on a real day. Its zones are vendor/office types, not customer sites, so many stops may show as "Unplanned".
 - [ ] Confirm the Drive item appears and saves a check-in on Randy's phone.
 - [ ] Demo uses **Sample data**. Never show another customer's live data in a demo.
