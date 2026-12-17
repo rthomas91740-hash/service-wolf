@@ -1,0 +1,1006 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Service Wolf</title>
+</head>
+<body>
+<div id="swApp"><p style="padding:20px;font-family:system-ui">Loading Service Wolf…</p></div>
+
+<script>
+// Service Wolf — service-call proof for MyGeotab (dashboard) and Geotab Drive (job check-in).
+// One page for both. MyGeotab drops <style> tags, so styles are added from script.
+// Geotab Drive runs this script before the page markup exists, so nothing touches the page until initialize/focus.
+(function () {
+  'use strict';
+  var BUILD = '2026-12-16a';
+  var ADDIN_ID = 'ayx96TFBWRo26zyDAJ40mVg'; // fixed id for this add-in's saved check-ins (AddInData). Not a secret.
+  var LOGO_URL = 'https://rthomas91740-hash.github.io/Service-Wolf/logo.png';
+  var MIN = 60000, HOUR = 3600000, DAY = 86400000, FT_PER_DEG = 364000, ASSOC_FT = 2640;
+  var IDLE_GPH = 0.8, FUEL_PRICE = 4.75;
+  var YARD_TYPES = ['ZoneTypeOfficeId', 'ZoneTypeHomeId'];
+
+  var api = null, isDrive = false, driveState = null, gotInit = false, wired = false;
+  var P = loadPrefs();
+  var D = null, cacheKey = '', loading = false, selId = null, siteSel = null, phoneOpen = false;
+  var DR = { pos: null, site: null, checks: [], dev: null, devName: '', user: '', msg: '', busy: false };
+  var demoChecks = [];
+
+  // ---------- styles ----------
+  function ensureStyle() {
+    var root = document.getElementById('swApp');
+    var old = document.getElementById('swStyle');
+    if (old && old.isConnected && root && root.contains(old)) return;
+    if (old) old.remove();
+    var s = document.createElement('style');
+    s.id = 'swStyle';
+    s.textContent = [
+      '#swApp{--night:#06131f;--paper:#0b1f30;--soft:#102a40;--soft2:#14334d;--navy:#083D5E;--blue:#00A8E8;--silver:#909295;--ink:#eef8fc;--muted:#9fbccb;--line:#22445b;',
+      '--in:#4fe3a1;--in-bg:#0f3a2a;--near:#ffcb73;--near-bg:#47330c;--off:#ff8f86;--off-bg:#4d1a16;--un:#b7c3cc;--un-bg:#26323b;--idle:#ffb547;',
+      'max-width:1440px;margin:0 auto;padding:20px 22px 0;background:var(--night);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-sizing:border-box;color-scheme:dark;min-height:100vh;position:relative}',
+      '#swApp *{box-sizing:border-box}',
+      '#swApp h1,#swApp h2,#swApp h3{margin:0;font-weight:700;letter-spacing:-.01em}',
+      '#swApp button,#swApp select,#swApp input{font:inherit;color:inherit}',
+      '#swApp button{cursor:pointer}',
+      '.sw-top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:space-between;margin-bottom:14px}',
+      '.sw-brand{display:flex;align-items:center;gap:14px}',
+      '.sw-brand img{width:58px;height:58px;object-fit:contain;filter:drop-shadow(0 2px 8px rgba(0,168,232,.25))}',
+      '.sw-brand h1{font-size:26px;line-height:1.1}.sw-brand h1 b{color:var(--blue)}',
+      '.sw-brand p{margin:2px 0 0;color:var(--muted);font-size:13px}',
+      '.sw-mode{display:inline-flex;background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:3px}',
+      '.sw-mode button{border:0;background:transparent;padding:7px 16px;border-radius:999px;color:var(--muted);font-weight:600}',
+      '.sw-mode button.on{background:var(--blue);color:#02121d}',
+      '.sw-mode button[disabled]{opacity:.45;cursor:not-allowed}',
+      '.sw-bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px}',
+      '.sw-bar label{display:flex;flex-direction:column;gap:4px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}',
+      '.sw-bar select,.sw-bar input[type=date]{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:6px 9px;min-height:34px;text-transform:none;letter-spacing:0;font-size:14px;font-weight:500}',
+      '.sw-slider{min-width:230px}.sw-slider .row{display:flex;align-items:center;gap:10px}',
+      '.sw-slider input[type=range]{flex:1;accent-color:var(--near)}',
+      '.sw-slider output{min-width:64px;text-align:right;font-weight:700;color:var(--near);font-size:15px;text-transform:none;letter-spacing:0}',
+      '.sw-check{flex-direction:row!important;align-items:center;gap:6px!important;padding-bottom:8px;text-transform:none!important;letter-spacing:0!important;font-size:13px!important}',
+      '.sw-sp{flex:1}',
+      '.sw-btn{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:7px 12px;min-height:34px;font-weight:600}',
+      '.sw-btn:hover{border-color:var(--blue)}.sw-btn.pri{background:var(--blue);border-color:var(--blue);color:#02121d}',
+      '.sw-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto}',
+      '.sw-tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px;color:var(--muted);font-weight:600;white-space:nowrap}',
+      '.sw-tabs button.on{color:var(--ink);border-bottom-color:var(--blue)}',
+      '.sw-status{min-height:18px;margin:0 0 8px;color:var(--muted);font-size:13px}.sw-status.err{color:var(--off)}',
+      '.sw-banner{background:linear-gradient(90deg,rgba(0,168,232,.16),rgba(0,168,232,.03));border:1px solid rgba(0,168,232,.35);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13px;color:var(--muted)}.sw-banner b{color:var(--ink)}',
+      '.sw-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:14px}',
+      '.sw-kpi{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:14px 16px;position:relative;overflow:hidden}',
+      '.sw-kpi:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c,var(--blue))}',
+      '.sw-kpi .lab{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:700}',
+      '.sw-kpi .num{font-size:32px;font-weight:800;line-height:1.1;margin-top:6px;color:var(--c,var(--ink))}',
+      '.sw-kpi .num small{font-size:15px;font-weight:600;color:var(--muted);margin-left:3px}',
+      '.sw-kpi .sub{font-size:12px;color:var(--muted);margin-top:4px}',
+      '.sw-kpi .meter{display:flex;height:6px;border-radius:4px;overflow:hidden;margin-top:8px;background:var(--soft)}',
+      '.sw-grid2{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(280px,1fr);gap:14px;margin-bottom:14px}',
+      '.sw-card{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:14px 16px}',
+      '.sw-card h2{font-size:15px;margin-bottom:10px;display:flex;align-items:center;gap:8px;justify-content:space-between}',
+      '.sw-card h2 span{font-size:12px;font-weight:500;color:var(--muted)}',
+      '.sw-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--muted);margin-top:10px}',
+      '.sw-legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}',
+      '.sw-gantt{position:relative}',
+      '.sw-grow{display:grid;grid-template-columns:150px 1fr;align-items:center;min-height:38px;border-bottom:1px dashed rgba(34,68,91,.6)}',
+      '.sw-grow .who{font-weight:600;font-size:13px;line-height:1.2;padding-right:8px}.sw-grow .who small{display:block;color:var(--muted);font-weight:400;font-size:11px}',
+      '.sw-track{position:relative;height:38px}',
+      '.sw-hr{position:absolute;top:0;bottom:0;border-left:1px solid rgba(34,68,91,.55)}',
+      '.sw-axis{display:grid;grid-template-columns:150px 1fr;font-size:11px;color:var(--muted)}.sw-axis .t{position:relative;height:18px}.sw-axis span{position:absolute;transform:translateX(-50%)}',
+      '.sw-blk{position:absolute;top:8px;height:22px;border-radius:6px;border:1px solid rgba(0,0,0,.35);overflow:hidden;cursor:pointer;transition:transform .12s,box-shadow .12s}',
+      '.sw-blk:hover{transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,.45);z-index:3}',
+      '.sw-blk.in{background:var(--in)}.sw-blk.near{background:var(--near)}.sw-blk.off{background:var(--off)}',
+      '.sw-blk.un{background:repeating-linear-gradient(45deg,#6d7a84 0 5px,#56636d 5px 10px)}',
+      '.sw-blk .idl{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,rgba(80,40,0,.85) 0 3px,rgba(255,181,71,.0) 3px 6px)}',
+      '.sw-blk .lbl{position:absolute;left:5px;top:2px;font-size:11px;font-weight:700;color:#06131f;white-space:nowrap;pointer-events:none}',
+      '.sw-pin{position:absolute;top:0;width:10px;height:10px;margin-left:-5px;border-radius:50%;border:2px solid var(--night);z-index:4;pointer-events:none}',
+      '.sw-pin.ok{background:#7ee8ff}.sw-pin.bad{background:var(--off)}',
+      '.sw-now{position:absolute;top:-4px;bottom:-4px;border-left:2px solid var(--blue);z-index:5}',
+      '.sw-flags{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow:auto}',
+      '.sw-flag{display:flex;gap:10px;align-items:flex-start;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:9px 11px;cursor:pointer}',
+      '.sw-flag:hover{border-color:var(--blue)}',
+      '.sw-flag .dot{flex:0 0 10px;height:10px;border-radius:50%;margin-top:5px}',
+      '.sw-flag b{display:block;font-size:13px}.sw-flag small{color:var(--muted);font-size:12px}',
+      '.sw-table{width:100%;border-collapse:collapse;font-size:13px}',
+      '.sw-table th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;position:sticky;top:0;background:var(--paper)}',
+      '.sw-table td{padding:9px 10px;border-bottom:1px solid rgba(34,68,91,.6);vertical-align:middle}',
+      '.sw-table tr[data-visit]{cursor:pointer}.sw-table tr[data-visit]:hover td{background:rgba(0,168,232,.06)}',
+      '.sw-table .muted{color:var(--muted);font-size:12px}.sw-table .num{text-align:right;font-variant-numeric:tabular-nums}',
+      '.sw-scroll{overflow:auto;max-height:560px}',
+      '.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;white-space:nowrap}',
+      '.chip:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}',
+      '.chip.in,.chip.ok{color:var(--in);background:var(--in-bg)}.chip.near,.chip.late{color:var(--near);background:var(--near-bg)}',
+      '.chip.off,.chip.miss,.chip.far,.chip.early{color:var(--off);background:var(--off-bg)}.chip.un,.chip.na{color:var(--un);background:var(--un-bg)}',
+      '.chip.live{color:var(--blue);background:rgba(0,168,232,.14)}',
+      '.bar{display:inline-block;height:8px;border-radius:4px;background:var(--idle);vertical-align:middle;margin-right:6px;min-width:2px}',
+      '.sw-detail{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px}',
+      '.sw-vlist{max-height:760px;overflow:auto;display:flex;flex-direction:column;gap:6px}',
+      '.sw-vi{background:var(--soft);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:10px;padding:8px 10px;cursor:pointer}',
+      '.sw-vi.on{border-color:var(--blue);border-left-color:var(--c);background:var(--soft2)}',
+      '.sw-vi b{display:block;font-size:13px}.sw-vi small{color:var(--muted);font-size:12px}',
+      '.sw-dhead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px}',
+      '.sw-dhead h2{font-size:21px}.sw-dhead p{margin:3px 0 0;color:var(--muted)}',
+      '.sw-map{position:relative;overflow:hidden;border-radius:12px;border:1px solid var(--line);background:#0e1a24}',
+      '.sw-map img{position:absolute;width:256px;height:256px;max-width:none;user-select:none;pointer-events:none}',
+      '.sw-map svg{position:absolute;left:0;top:0}',
+      '.sw-map img.st{filter:invert(1) hue-rotate(185deg) brightness(.85) contrast(.9) saturate(.6)}',
+      '.sw-mstyle{position:absolute;right:8px;top:8px;display:flex;background:rgba(6,19,31,.85);border:1px solid var(--line);border-radius:8px;padding:2px}',
+      '.sw-mstyle button{border:0;background:none;padding:4px 10px;border-radius:6px;font-size:12px!important;font-weight:700;color:var(--muted)}.sw-mstyle button.on{background:var(--blue);color:#02121d}',
+      '.sw-map .attr{position:absolute;right:6px;bottom:4px;font-size:10px;color:rgba(255,255,255,.55);background:rgba(0,0,0,.35);padding:1px 5px;border-radius:4px}',
+      '.sw-map .legend{position:absolute;left:8px;top:8px;background:rgba(6,19,31,.85);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:11px;line-height:1.7}',
+      '.sw-map .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}',
+      '.sw-tl{position:relative;height:118px;margin:16px 6px 4px}',
+      '.sw-tl .ln{position:absolute;top:56px;height:4px;background:var(--blue);opacity:.5;border-radius:2px}',
+      '.sw-tl .site{position:absolute;top:44px;height:28px;border-radius:7px;overflow:hidden;display:flex;align-items:center;padding-left:8px;font-weight:800;font-size:12px;color:#06131f}',
+      '.sw-tl .idl{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,rgba(80,40,0,.9) 0 3px,rgba(0,0,0,0) 3px 6px);border-left:1px solid #5a3000;border-right:1px solid #5a3000}',
+      '.sw-tl .mk{position:absolute;top:0;transform:translateX(-50%);text-align:center;font-size:11px;line-height:1.2;color:var(--muted);white-space:nowrap}',
+      '.sw-tl .mk b{display:block;color:var(--ink);font-size:12px}',
+      '.sw-tl .mk:after{content:"";display:block;width:2px;height:14px;margin:3px auto 0;background:currentColor}',
+      '.sw-tl .mk.ph{color:#7ee8ff}.sw-tl .mk.bad{color:var(--off)}',
+      '.sw-tl .tk{position:absolute;top:80px;transform:translateX(-50%);font-size:11px;color:var(--muted);white-space:nowrap;text-align:center}',
+      '.sw-tl .tk b{display:block;color:var(--ink);font-size:13px}',
+      '.sw-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}',
+      '.sw-fact{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:10px 12px}',
+      '.sw-fact .lab{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}',
+      '.sw-fact .val{font-size:18px;font-weight:800;margin-top:3px}.sw-fact .sub{font-size:12px;color:var(--muted)}',
+      '.sw-hl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}',
+      '.sw-hl .sw-card b{font-size:18px;display:block;margin-top:4px}.sw-hl .sw-card small{color:var(--muted)}',
+      '.sw-hl .lab{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:700}',
+      '.pct{display:inline-flex;align-items:center;gap:6px}.pct .trk{width:64px;height:6px;border-radius:3px;background:var(--soft);overflow:hidden}.pct .trk i{display:block;height:100%}',
+      '.sw-paper{background:#fff;color:#14232e;border-radius:12px;padding:34px 40px;max-width:980px;margin:0 auto 16px;box-shadow:0 10px 40px rgba(0,0,0,.4)}',
+      '.sw-paper .ph{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #083D5E;padding-bottom:14px;margin-bottom:18px;gap:16px}',
+      '.sw-paper .ph img{width:70px;height:70px;object-fit:contain}',
+      '.sw-paper h2{font-size:26px;color:#083D5E}.sw-paper h3{font-size:16px;margin:18px 0 8px;color:#083D5E}',
+      '.sw-paper .meta{color:#4c6474;font-size:13px}',
+      '.sw-paper .sum{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}',
+      '.sw-paper .sum div{border:1px solid #d6e2ea;border-radius:10px;padding:10px 12px}.sw-paper .sum b{display:block;font-size:22px;color:#083D5E}.sw-paper .sum span{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#5b7383;font-weight:700}',
+      '.sw-paper table{width:100%;border-collapse:collapse;font-size:13px}',
+      '.sw-paper th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#5b7383;border-bottom:2px solid #d6e2ea;padding:7px 8px}',
+      '.sw-paper td{border-bottom:1px solid #e6eef3;padding:8px}',
+      '.sw-paper .ok{color:#0b7a4b;font-weight:700}.sw-paper .wn{color:#9a6400;font-weight:700}.sw-paper .bd{color:#b3261e;font-weight:700}',
+      '.sw-paper .foot{margin-top:20px;font-size:11px;color:#5b7383;border-top:1px solid #d6e2ea;padding-top:10px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}',
+      '.sw-empty{padding:30px;text-align:center;color:var(--muted)}',
+      '.sw-sig{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-top:24px;padding:16px 0 18px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}',
+      '.sw-sig p{margin:0}.sw-sig .nm{font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--ink);font-size:12px}',
+      '.sw-sig a{color:var(--blue);text-decoration:none;margin-left:14px}',
+      // phone preview + Drive page
+      '.sw-modal{position:fixed;inset:0;background:rgba(2,8,14,.75);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px}',
+      '.sw-phone{width:380px;max-width:100%;height:760px;max-height:94vh;background:#000;border-radius:44px;padding:14px;box-shadow:0 30px 80px rgba(0,0,0,.6),inset 0 0 0 2px #333;position:relative}',
+      '.sw-phone .scr{width:100%;height:100%;border-radius:32px;overflow:auto;background:var(--night)}',
+      '.sw-phone .x{position:absolute;right:-14px;top:-14px;width:36px;height:36px;border-radius:50%;border:0;background:var(--blue);color:#02121d;font-weight:800;font-size:18px}',
+      '.sw-drive{padding:18px 16px 24px;max-width:520px;margin:0 auto}',
+      '.sw-drive .hd{display:flex;align-items:center;gap:12px;margin-bottom:14px}.sw-drive .hd img{width:46px;height:46px;object-fit:contain}',
+      '.sw-drive .hd h1{font-size:21px}.sw-drive .hd p{margin:0;color:var(--muted);font-size:13px}',
+      '.sw-dcard{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}',
+      '.sw-dcard .lab{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:700}',
+      '.sw-dcard .big{font-size:19px;font-weight:800;margin-top:3px}',
+      '.sw-onsite{background:linear-gradient(135deg,#0f3a2a,#0b2a1f);border-color:#1f6b4b}',
+      '.sw-drive input[type=text]{width:100%;font-size:22px!important;font-weight:700;padding:13px 14px;border-radius:12px;border:2px solid var(--line);background:var(--soft);margin-top:6px;letter-spacing:.03em}',
+      '.sw-drive input[type=text]:focus{outline:none;border-color:var(--blue)}',
+      '.sw-dbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}',
+      '.sw-dbtns button{border:0;border-radius:16px;padding:20px 8px;font-size:19px!important;font-weight:800;letter-spacing:.02em}',
+      '.sw-dbtns .cin{background:var(--in);color:#04241a}.sw-dbtns .cout{background:var(--blue);color:#02121d}',
+      '.sw-dbtns button[disabled]{opacity:.35}',
+      '.sw-dmsg{min-height:20px;font-size:14px;font-weight:600;text-align:center;margin-bottom:8px}.sw-dmsg.ok{color:var(--in)}.sw-dmsg.err{color:var(--off)}',
+      '.sw-dlist{list-style:none;margin:0;padding:0}.sw-dlist li{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}.sw-dlist small{color:var(--muted)}',
+      '@media (max-width:1100px){.sw-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.sw-grid2,.sw-detail{grid-template-columns:1fr}.sw-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}',
+      '@media (max-width:640px){.sw-kpis,.sw-hl{grid-template-columns:1fr 1fr}.sw-grow,.sw-axis{grid-template-columns:90px 1fr}.sw-paper{padding:20px}.sw-paper .sum{grid-template-columns:1fr 1fr}}',
+      '@media print{#swApp{background:#fff!important;color:#000;padding:0;max-width:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}.sw-noprint{display:none!important}#swApp.proof-print .sw-pview>*:not(.sw-paper){display:none!important}#swApp.proof-print .sw-paper{box-shadow:none;margin:0;max-width:none;padding:0}}'
+    ].join('\n');
+    (root || document.head || document.documentElement).appendChild(s);
+  }
+
+  // ---------- helpers ----------
+  function $(id) { return document.getElementById(id); }
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parseDay(s) { var p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function tm(d) { return d ? new Date(d).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '—'; }
+  function dshort(d) { return new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+  function dlong(d) { return new Date(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); }
+  function dur(min) { if (min == null || isNaN(min)) return '—'; min = Math.round(min); if (min < 60) return min + ' min'; return Math.floor(min / 60) + 'h ' + pad(min % 60) + 'm'; }
+  function fmtFt(ft) { if (ft == null) return '—'; if (ft < 1000) return (Math.round(ft / 10) * 10) + ' ft'; return (ft / 5280).toFixed(ft < 5280 ? 2 : 1) + ' mi'; }
+  function pctTxt(n, d) { return d ? Math.round(n / d * 100) + '%' : '—'; }
+  function money(n) { return '$' + n.toFixed(n < 100 ? 2 : 0); }
+  function sum(a, f) { return a.reduce(function (s, x) { return s + (f ? f(x) : x); }, 0); }
+  function rng(seed) { var s = seed % 2147483647; if (s <= 0) s += 2147483646; return function () { s = s * 16807 % 2147483647; return (s - 1) / 2147483646; }; }
+  function hash(str) { var h = 7; for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 2147483647; return h || 1; }
+  function parseSpan(s) { if (!s) return 0; var m = String(s).match(/^(?:(\d+)\.)?(\d+):(\d+):(\d+(?:\.\d+)?)$/); if (!m) return 0; return ((+(m[1] || 0) * 24 + +m[2]) * 60 + +m[3]) * MIN + parseFloat(m[4]) * 1000; }
+  function loadPrefs() {
+    var d = { mode: 'sample', mapStyle: 'sat', span: 1, buffer: 300, minStop: 5, tech: 'all', tab: 'board', hideYard: true };
+    try { var s = JSON.parse(localStorage.getItem('swPrefs') || '{}'); Object.keys(d).forEach(function (k) { if (s[k] != null) d[k] = s[k]; }); } catch (e) { }
+    d.day = ymd(new Date());
+    return d;
+  }
+  function savePrefs() { try { var c = Object.assign({}, P); delete c.day; localStorage.setItem('swPrefs', JSON.stringify(c)); } catch (e) { } }
+  function status(t, err) { var s = $('sw-status'); if (s) { s.textContent = t || ''; s.className = 'sw-status' + (err ? ' err' : ''); } }
+  function call(method, params) {
+    return new Promise(function (res, rej) { api.call(method, params, res, function (e) { rej(new Error((e && e.message) || String(e))); }); });
+  }
+  function getSession() { return new Promise(function (res) { try { if (api && api.getSession) api.getSession(function (s) { res(s || {}); }); else res({}); } catch (e) { res({}); } }); }
+  function hasApi() { return !!(api && typeof api.call === 'function'); }
+  function logoTag(cls) { return '<img class="' + (cls || '') + '" alt="Fleet Wolf" src="' + LOGO_URL + '" onerror="this.onerror=null;this.src=\'logo.png\'">'; }
+
+  // ---------- geometry (feet on a local flat plane; fine at job-site scale) ----------
+  function toXY(lat, lng, lat0, lng0) { return [(lng - lng0) * FT_PER_DEG * Math.cos(lat0 * Math.PI / 180), (lat - lat0) * FT_PER_DEG]; }
+  function fromXY(x, y, lat0, lng0) { return [lat0 + y / FT_PER_DEG, lng0 + x / (FT_PER_DEG * Math.cos(lat0 * Math.PI / 180))]; }
+  function ftBetween(a, b) { var p = toXY(b[0], b[1], a[0], a[1]); return Math.hypot(p[0], p[1]); }
+  function inPoly(x, y, poly) {
+    var c = false;
+    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      var xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c;
+    }
+    return c;
+  }
+  // Distance in feet from a point to a zone's edge (0 when inside) and the nearest edge point.
+  function distToZone(lat, lng, zone) {
+    var pts = zone.pts.map(function (p) { return toXY(p[0], p[1], lat, lng); });
+    if (inPoly(0, 0, pts)) return { ft: 0, near: [lat, lng] };
+    var best = Infinity, bp = null;
+    for (var i = 0; i < pts.length; i++) {
+      var a = pts[i], b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+      var t = L ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / L)) : 0;
+      var px = a[0] + t * dx, py = a[1] + t * dy, d = Math.hypot(px, py);
+      if (d < best) { best = d; bp = [px, py]; }
+    }
+    return { ft: best, near: fromXY(bp[0], bp[1], lat, lng) };
+  }
+  function prepZone(z) {
+    var la = z.pts.map(function (p) { return p[0]; }), lo = z.pts.map(function (p) { return p[1]; });
+    z.box = [Math.min.apply(null, la), Math.max.apply(null, la), Math.min.apply(null, lo), Math.max.apply(null, lo)];
+    z.c = [(z.box[0] + z.box[1]) / 2, (z.box[2] + z.box[3]) / 2];
+    z.area = Math.abs((z.box[1] - z.box[0]) * (z.box[3] - z.box[2]));
+    return z;
+  }
+  function nearestZone(lat, lng, zones) {
+    var dLat = ASSOC_FT / FT_PER_DEG, dLng = dLat / Math.cos(lat * Math.PI / 180), best = null;
+    zones.forEach(function (z) {
+      if (lat < z.box[0] - dLat || lat > z.box[1] + dLat || lng < z.box[2] - dLng || lng > z.box[3] + dLng) return;
+      var r = distToZone(lat, lng, z);
+      if (r.ft > ASSOC_FT) return;
+      if (!best || r.ft < best.ft || (r.ft === 0 && best.ft === 0 && z.area < best.zone.area)) best = { zone: z, ft: r.ft, near: r.near };
+    });
+    return best;
+  }
+
+  // ---------- grading ----------
+  var GR = {
+    in: { label: 'In zone', col: 'var(--in)' }, near: { label: 'Near zone', col: 'var(--near)' },
+    off: { label: 'Off-site', col: 'var(--off)' }, un: { label: 'Unplanned stop', col: 'var(--un)' }
+  };
+  function grade(v) { if (!v.site) return 'un'; if (v.distFt <= 0) return 'in'; return v.distFt <= P.buffer ? 'near' : 'off'; }
+  function zoneChip(v) {
+    var g = grade(v);
+    var t = g === 'in' ? 'In zone' : g === 'near' ? 'Near · ' + fmtFt(v.distFt) + ' out' : g === 'off' ? 'Off-site · ' + fmtFt(v.distFt) : 'Unplanned stop';
+    return '<span class="chip ' + g + '">' + t + '</span>';
+  }
+  function onSiteMin(v) { return ((v.depart ? +v.depart : Date.now()) - v.arrive) / MIN; }
+  function idleMin(v) { return sum(v.idle, function (s) { return (s[1] - s[0]) / MIN; }); }
+
+  // Phone check-ins are matched to the truck's stop by vehicle and time.
+  function attachChecks(visits, checks) {
+    var byDev = {};
+    visits.forEach(function (v) { v.cin = null; v.cout = null; (byDev[v.dev] = byDev[v.dev] || []).push(v); });
+    checks.forEach(function (c) {
+      var list = byDev[c.dev]; if (!list) return;
+      var best = null, bd = Infinity;
+      list.forEach(function (v) {
+        var a = +v.arrive - 30 * MIN, b = (v.depart ? +v.depart : Date.now()) + 15 * MIN;
+        if (c.t < a || c.t > b) return;
+        var d = c.kind === 'in' ? Math.abs(c.t - v.arrive) : Math.abs(c.t - (v.depart ? +v.depart : Date.now()));
+        if (d < bd) { bd = d; best = v; }
+      });
+      if (!best) return;
+      if (c.kind === 'in') { if (!best.cin || c.t < best.cin.t) best.cin = c; }
+      else if (!best.cout || c.t > best.cout.t) best.cout = c;
+    });
+  }
+  function checkState(v) {
+    if (!v.site) return { k: 'na', label: 'Not a job' };
+    if (!v.cin) return { k: 'miss', label: 'No check-in' };
+    var gap = (v.cin.t - v.arrive) / MIN;
+    var dist = v.cin.lat != null ? ftBetween([v.lat, v.lng], [v.cin.lat, v.cin.lng]) : null;
+    if (dist != null && dist > 1000) return { k: 'far', label: fmtFt(dist) + ' from truck', gap: gap, dist: dist };
+    if (gap < -5) return { k: 'early', label: 'Before arrival · ' + Math.round(-gap) + ' min', gap: gap, dist: dist };
+    if (gap > 10) return { k: 'late', label: 'Late · +' + Math.round(gap) + ' min', gap: gap, dist: dist };
+    return { k: 'ok', label: tm(v.cin.t) + (Math.abs(gap) >= 1 ? ' · ' + (gap > 0 ? '+' : '−') + Math.round(Math.abs(gap)) + ' min' : ' · on arrival'), gap: gap, dist: dist };
+  }
+
+  // ---------- sample data (made up: no real customers, techs or trucks) ----------
+  var S_SITES = [
+    ['Maple Ave Dental', '1840 Maple Ave', 34.1478, -118.1445], ['Colorado Blvd Bistro', '702 Colorado Blvd', 34.1459, -118.1352],
+    ['Lakeview Apartments', '455 Lakeview Dr', 34.1532, -118.1198], ['Rose Plaza Offices', '120 Rose Plaza', 34.1405, -118.1489],
+    ['Hillcrest Elementary', '2300 Hillcrest Rd', 34.1621, -118.1302], ['Arroyo Medical Center', '88 Arroyo Pkwy', 34.1350, -118.1601],
+    ['Sunset Self Storage', '3901 Sunset Way', 34.1287, -118.1103], ['Foothill Auto Body', '5120 Foothill Blvd', 34.1665, -118.0987],
+    ['Orange Grove Condos', '611 Orange Grove Ave', 34.1398, -118.1662], ['Mission Street Bakery', '1010 Mission St', 34.1189, -118.1534],
+    ['Eastside Fitness Club', '2775 Eastside Ave', 34.1441, -118.0902], ['Linda Vista HOA Clubhouse', '17 Vista Ct', 34.1580, -118.1700],
+    ['Del Mar Distribution', '1450 Del Mar Ave', 34.1312, -118.1255], ['Allen Ave Market', '980 Allen Ave', 34.1496, -118.1131],
+    ['Huntington Office Park', '600 Huntington Dr', 34.1236, -118.1018], ['Villa Park Community Center', '233 Villa St', 34.1550, -118.1452]
+  ];
+  var S_TECHS = [
+    { id: 't1', name: 'Alex Moreno', truck: 'Van 101', inP: .92, nearP: .07, idle: .25, chk: .97, late: .03, far: 0, lunch: .3 },
+    { id: 't2', name: 'Jordan Price', truck: 'Van 102', inP: .72, nearP: .2, idle: .45, chk: .88, late: .12, far: 0, lunch: .35 },
+    { id: 't3', name: 'Sam Whitaker', truck: 'Van 103', inP: .42, nearP: .36, idle: .4, chk: .82, late: .1, far: 0, lunch: .85 },
+    { id: 't4', name: 'Taylor Brooks', truck: 'Van 104', inP: .84, nearP: .12, idle: 1.6, chk: .9, late: .05, far: 0, lunch: .6 },
+    { id: 't5', name: 'Riley Chen', truck: 'Van 105', inP: .8, nearP: .14, idle: .35, chk: .55, late: .15, far: .25, lunch: .3 },
+    { id: 't6', name: 'Morgan Hayes', truck: 'Van 106', inP: .88, nearP: .1, idle: .3, chk: .92, late: .06, far: 0, lunch: .25 }
+  ];
+  var sampleSites = null;
+  function getSampleSites() {
+    if (sampleSites) return sampleSites;
+    var r = rng(4242);
+    sampleSites = S_SITES.map(function (s, i) {
+      var w = 150 + r() * 170, h = 110 + r() * 150, rot = (r() - .5) * 0.6, lat = s[2], lng = s[3];
+      var pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (c) {
+        var x = c[0] * w / 2, y = c[1] * h / 2, xr = x * Math.cos(rot) - y * Math.sin(rot), yr = x * Math.sin(rot) + y * Math.cos(rot);
+        return fromXY(xr, yr, lat, lng);
+      });
+      return prepZone({ id: 's' + (i + 1), name: s[0], addr: s[1], pts: pts, w: w, h: h, rot: rot, lat: lat, lng: lng, types: ['ZoneTypeCustomerId'] });
+    });
+    return sampleSites;
+  }
+  function edgeR(site, th) { var a = th - site.rot; return Math.min(Math.abs(site.w / 2 / (Math.cos(a) || 1e-9)), Math.abs(site.h / 2 / (Math.sin(a) || 1e-9))); }
+  function lpath(lat, lng, legs) { return legs.map(function (p) { return fromXY(p[0], p[1], lat, lng); }); }
+  function sampleDay(day) {
+    var sites = getSampleSites(), r = rng(hash('sw' + ymd(day))), visits = [], checks = [];
+    var weekend = day.getDay() === 0 || day.getDay() === 6;
+    var techs = weekend ? S_TECHS.filter(function (t, i) { return i % 2 === 0; }) : S_TECHS, busy = {}, dayUse = {};
+    techs.forEach(function (T) {
+      var t = +day + 7 * HOUR + r() * 35 * MIN, n = (weekend ? 2 : 4) + Math.floor(r() * 3), used = {}, lunchAt = r() < T.lunch ? 2 + Math.floor(r() * 2) : -1;
+      for (var k = 0; k < n; k++) {
+        if (k === lunchAt) {
+          var bs = sites[Math.floor(r() * sites.length)], ang = r() * Math.PI * 2, dd = 3600 + r() * 3000;
+          var lp = fromXY(Math.cos(ang) * dd, Math.sin(ang) * dd, bs.lat, bs.lng);
+          t += (10 + r() * 15) * MIN;
+          var lm = 22 + r() * 30;
+          if (!nearestZone(lp[0], lp[1], sites)) {
+            visits.push(mkSample(T, null, lp, t, t + lm * MIN, [], r));
+            t += lm * MIN;
+          }
+        }
+        t += (12 + r() * 22) * MIN;
+        var site, tries = 0; do { site = sites[Math.floor(r() * sites.length)]; tries++; } while ((used[site.id] || (busy[site.id] || 0) > t - 30 * MIN || (dayUse[site.id] || 0) >= 2) && tries < 80);
+        used[site.id] = 1; dayUse[site.id] = (dayUse[site.id] || 0) + 1;
+        var arrive = t, onsite = 24 + r() * 80, depart = arrive + onsite * MIN;
+        var g = r(), th = r() * Math.PI * 2, x, y;
+        if (g < T.inP) { var u = (r() - .5) * .55, v2 = (r() - .5) * .55; x = u * site.w; y = v2 * site.h; var xr = x * Math.cos(site.rot) - y * Math.sin(site.rot); y = x * Math.sin(site.rot) + y * Math.cos(site.rot); x = xr; }
+        else { var d0 = g < T.inP + T.nearP ? 50 + r() * 420 : 620 + r() * 950, R = edgeR(site, th) + d0; x = Math.cos(th) * R; y = Math.sin(th) * R; }
+        var stop = fromXY(x, y, site.lat, site.lng);
+        // idle: pulling in with the engine running, a warm-up before leaving, and (for heavy idlers) the A/C left on
+        var idle = [];
+        if (r() < T.idle * .55) { var a1 = (2 + r() * 6) * (T.idle > 1 ? 1.8 : 1); idle.push([arrive, arrive + Math.min(a1, onsite * .4) * MIN]); }
+        if (T.idle > 1 && r() < .55) { var mid = arrive + onsite * (.3 + r() * .2) * MIN, ml = 12 + r() * 22; idle.push([mid, Math.min(mid + ml * MIN, depart - 8 * MIN)]); }
+        if (r() < T.idle * .45) { var a2 = 2 + r() * 5; idle.push([depart - a2 * MIN, depart]); }
+        idle = idle.filter(function (s) { return s[1] - s[0] >= 2 * MIN; });
+        var vis = mkSample(T, site, stop, arrive, depart, idle, r);
+        busy[site.id] = depart;
+        visits.push(vis);
+        if (r() < T.chk) {
+          var far = r() < T.far, gap = far ? -(6 + r() * 10) : r() < T.late ? 12 + r() * 16 : .5 + r() * 5;
+          var cp = far ? fromXY((r() - .5) * 2 * 3000 + 2400, 2200 + r() * 1800, stop[0], stop[1]) : fromXY((r() - .5) * 90, (r() - .5) * 90, stop[0], stop[1]);
+          var wo = 'WO-' + (48000 + Math.floor(r() * 1900));
+          checks.push({ dev: T.id, kind: 'in', t: arrive + gap * MIN, lat: cp[0], lng: cp[1], wo: wo, user: T.name, src: 'phone' });
+          if (r() < .9) { var op = fromXY((r() - .5) * 80, (r() - .5) * 80, stop[0], stop[1]); checks.push({ dev: T.id, kind: 'out', t: depart - (1 + r() * 5) * MIN, lat: op[0], lng: op[1], wo: wo, user: T.name, src: 'phone' }); }
+        }
+        t = depart;
+      }
+    });
+    return { visits: visits, checks: checks };
+  }
+  function mkSample(T, site, stop, arrive, depart, idle, r) {
+    var sx = r() < .5 ? -1 : 1, sy = r() < .5 ? -1 : 1, d = site ? distToZone(stop[0], stop[1], site) : null;
+    return {
+      id: 'v' + T.id + '-' + Math.round(arrive / MIN), dev: T.id, techId: T.id, tech: T.name, truck: T.truck,
+      site: site, siteName: site ? site.name : 'Unplanned stop', addr: site ? site.addr : '', distFt: d ? d.ft : null, nearPt: d ? d.near : null,
+      lat: stop[0], lng: stop[1], arrive: new Date(arrive), depart: new Date(depart), idle: idle,
+      pathIn: lpath(stop[0], stop[1], [[sx * 1900, sy * 1300], [sx * 1900, sy * 140], [sx * 70, sy * 140], [sx * 10, sy * 25], [0, 0]]),
+      pathOut: lpath(stop[0], stop[1], [[0, 0], [-sx * 15, -sy * 60], [-sx * 15, -sy * 150], [-sx * 1600, -sy * 150]])
+    };
+  }
+
+  // ---------- data loading ----------
+  function rangeDates() { var end = parseDay(P.day); end = new Date(+end + DAY); return { from: new Date(+end - P.span * DAY), to: end }; }
+  async function load(force) {
+    var rg = rangeDates(), key = [P.mode, P.day, P.span, P.mode === 'live' ? P.minStop + '|' + P.hideYard : ''].join('|');
+    if (!force && D && key === cacheKey) return render();
+    loading = true; render();
+    try {
+      D = P.mode === 'live' ? await loadLive(rg.from, rg.to) : loadSample(rg.from, rg.to);
+      cacheKey = key;
+      status(P.mode === 'live' ? 'Live data · ' + D.visits.length + ' stops over ' + P.minStop + ' min · updated ' + tm(new Date()) : '');
+    } catch (e) {
+      D = { visits: [], checks: [], techs: [], err: e.message };
+      status('Could not load: ' + e.message, true);
+    }
+    loading = false; render();
+  }
+  function loadSample(from, to) {
+    var visits = [], checks = [];
+    for (var t = +from; t < +to; t += DAY) { var d = sampleDay(new Date(t)); visits = visits.concat(d.visits); checks = checks.concat(d.checks); }
+    // Today reads like a live day: nothing after now, and whoever is parked right now is "on site now".
+    var now = Date.now();
+    visits = visits.filter(function (v) { return +v.arrive < now - 4 * MIN; });
+    visits.forEach(function (v) {
+      if (+v.depart > now) { v.depart = null; v.pathOut = null; v.idle = v.idle.map(function (s) { return [s[0], Math.min(s[1], now)]; }).filter(function (s) { return s[1] > s[0]; }); }
+    });
+    checks = checks.filter(function (c) { return c.t < now; });
+    visits = visits.filter(function (v) { return onSiteMin(v) >= P.minStop; });
+    attachChecks(visits, checks);
+    return finish(visits, checks);
+  }
+  function finish(visits, checks) {
+    visits.sort(function (a, b) { return a.arrive - b.arrive; });
+    var techs = {}; visits.forEach(function (v) { techs[v.techId] = techs[v.techId] || { id: v.techId, name: v.tech, truck: v.truck }; });
+    return { visits: visits, checks: checks, techs: Object.keys(techs).map(function (k) { return techs[k]; }).sort(function (a, b) { return a.name.localeCompare(b.name); }) };
+  }
+  // Pull a dated type; split any window that hits the limit so nothing is cut off.
+  async function fetchRange(typeName, extra, from, to, depth) {
+    var LIMIT = 5000;
+    var res = await call('Get', { typeName: typeName, search: Object.assign({ fromDate: from.toISOString(), toDate: to.toISOString() }, extra || {}), resultsLimit: LIMIT });
+    if (res.length < LIMIT || (depth || 0) >= 6 || to - from < HOUR) return res;
+    var mid = new Date((+from + +to) / 2), a = await fetchRange(typeName, extra, from, mid, (depth || 0) + 1), b = await fetchRange(typeName, extra, mid, to, (depth || 0) + 1);
+    var seen = {}; return a.concat(b).filter(function (x) { if (seen[x.id]) return false; seen[x.id] = 1; return true; });
+  }
+  function details(rec) { var d = rec && rec.details; if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { d = null; } } return d || {}; }
+  async function loadLive(from, to) {
+    if (!hasApi()) throw new Error('Live data works once Service Wolf is installed in MyGeotab. Switch to Sample to demo.');
+    status('Loading vehicles, drivers and zones…');
+    var base = await Promise.all([
+      call('Get', { typeName: 'Device', resultsLimit: 5000 }),
+      call('Get', { typeName: 'User', search: { isDriver: true }, resultsLimit: 5000 }).catch(function () { return []; }),
+      call('Get', { typeName: 'Zone', resultsLimit: 5000 }).catch(function () { return []; })
+    ]);
+    status('Loading trips, idling and phone check-ins…');
+    var more = await Promise.all([
+      fetchRange('Trip', null, new Date(+from - 14 * HOUR), to),
+      fetchRange('ExceptionEvent', { ruleSearch: { id: 'RuleIdlingId' } }, new Date(+from - 14 * HOUR), new Date(+to + 2 * HOUR)).catch(function () { return []; }),
+      call('Get', { typeName: 'AddInData', search: { addInId: ADDIN_ID } }).catch(function () { return []; })
+    ]);
+    var devs = {}, users = {}, now = Date.now();
+    base[0].forEach(function (d) { devs[d.id] = d.name || d.id; });
+    base[1].forEach(function (u) { users[u.id] = ((u.firstName || '') + ' ' + (u.lastName || '')).trim() || u.name; });
+    var zones = base[2].filter(function (z) { return z.points && z.points.length > 2 && (!z.activeTo || new Date(z.activeTo) > new Date(+from)); }).map(function (z) {
+      return prepZone({ id: z.id, name: z.name || 'Zone', addr: z.comment || '', pts: z.points.map(function (p) { return [p.y, p.x]; }),
+        types: (z.zoneTypes || []).map(function (t) { return typeof t === 'string' ? t : t && t.id; }) });
+    });
+    var idleBy = {};
+    more[1].forEach(function (e) { if (!e.device || !e.activeFrom) return; (idleBy[e.device.id] = idleBy[e.device.id] || []).push([+new Date(e.activeFrom), +new Date(e.activeTo || e.activeFrom)]); });
+    var visits = [];
+    more[0].forEach(function (tr) {
+      if (!tr.stop || !tr.stopPoint || !tr.device) return;
+      var arrive = +new Date(tr.stop), depart = tr.nextTripStart ? +new Date(tr.nextTripStart) : arrive + parseSpan(tr.stopDuration);
+      if (arrive < +from || arrive >= +to) return;
+      var open = !tr.nextTripStart || depart > now;
+      if (((open ? now : depart) - arrive) < P.minStop * MIN) return;
+      if (!open && depart - arrive > 12 * HOUR) return; // parked overnight
+      var lat = tr.stopPoint.y, lng = tr.stopPoint.x, nz = nearestZone(lat, lng, zones);
+      if (P.hideYard && nz && nz.ft === 0 && nz.zone.types.some(function (t) { return YARD_TYPES.indexOf(t) >= 0; })) return;
+      var dEnd = open ? now : depart;
+      var idle = (idleBy[tr.device.id] || []).map(function (s) { return [Math.max(s[0], arrive), Math.min(s[1], dEnd)]; }).filter(function (s) { return s[1] - s[0] >= 30000; });
+      var drv = tr.driver && tr.driver.id && tr.driver.id !== 'UnknownDriverId' ? tr.driver.id : null;
+      visits.push({
+        id: tr.id, dev: tr.device.id, techId: drv || tr.device.id, tech: drv ? (users[drv] || 'Driver') : (devs[tr.device.id] || 'Vehicle'), truck: devs[tr.device.id] || tr.device.id,
+        site: nz ? nz.zone : null, siteName: nz ? nz.zone.name : 'Unplanned stop', addr: nz ? nz.zone.addr : '', distFt: nz ? nz.ft : null, nearPt: nz ? nz.near : null,
+        lat: lat, lng: lng, arrive: new Date(arrive), depart: open ? null : new Date(depart), idle: idle, pathIn: null, pathOut: null
+      });
+    });
+    var checks = more[2].map(function (r) {
+      var d = details(r); if (d.type !== 'swCheck') return null;
+      return { id: r.id, dev: d.dev, kind: d.kind, t: +new Date(d.t), lat: d.lat, lng: d.lng, wo: d.wo || '', user: d.user || '', src: d.src || 'phone' };
+    }).filter(function (c) { return c && c.t >= +from - DAY && c.t < +to + DAY; });
+    attachChecks(visits, checks);
+    return finish(visits, checks);
+  }
+  async function loadPath(v) {
+    if (v.pathIn || P.mode !== 'live' || !hasApi()) return;
+    v.pathIn = []; v.pathOut = [];
+    try {
+      var recs = await call('Get', { typeName: 'LogRecord', search: { deviceSearch: { id: v.dev }, fromDate: new Date(+v.arrive - 12 * MIN).toISOString(), toDate: new Date((v.depart ? +v.depart : Date.now()) + 6 * MIN).toISOString() }, resultsLimit: 1500 });
+      recs.forEach(function (r) {
+        if (!r.latitude && !r.longitude) return;
+        var t = +new Date(r.dateTime), p = [r.latitude, r.longitude];
+        if (t <= +v.arrive) v.pathIn.push(p); else if (v.depart && t >= +v.depart) v.pathOut.push(p);
+      });
+      v.pathIn.push([v.lat, v.lng]); v.pathOut.unshift([v.lat, v.lng]);
+    } catch (e) { }
+    if (P.tab === 'detail' && selId === v.id) render();
+  }
+
+  function visible() {
+    if (!D) return [];
+    return D.visits.filter(function (v) { return P.tech === 'all' || v.techId === P.tech; });
+  }
+
+  // ---------- page shell ----------
+  function shell() {
+    var root = $('swApp');
+    var live = hasApi();
+    var techOpts = '<option value="all">All techs</option>' + (D ? D.techs : []).map(function (t) { return '<option value="' + esc(t.id) + '"' + (P.tech === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('');
+    var tabs = [['board', 'Today\'s board'], ['detail', 'Visit timeline & map'], ['score', 'Tech scorecard'], ['proof', 'Proof of service']];
+    root.innerHTML =
+      '<div class="sw-top sw-noprint"><div class="sw-brand">' + logoTag() + '<div><h1>Service <b>Wolf</b></h1><p>Arrival, time on site, idle and check-in proof for every service call.</p></div></div>' +
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
+      '<button class="sw-btn" data-act="phone" title="Show what the tech sees in Geotab Drive">📱 Tech check-in screen</button>' +
+      '<div class="sw-mode" role="group" aria-label="Data"><button data-mode="sample" class="' + (P.mode === 'sample' ? 'on' : '') + '">Sample data</button><button data-mode="live" class="' + (P.mode === 'live' ? 'on' : '') + '"' + (live ? '' : ' title="Works once installed in MyGeotab"') + '>Live data</button></div></div></div>' +
+      '<div class="sw-bar sw-noprint">' +
+      '<label>Day<input type="date" data-pref="day" value="' + esc(P.day) + '"></label>' +
+      '<label>Show<select data-pref="span"><option value="1"' + (P.span == 1 ? ' selected' : '') + '>That day</option><option value="7"' + (P.span == 7 ? ' selected' : '') + '>7 days ending</option><option value="30"' + (P.span == 30 ? ' selected' : '') + '>30 days ending</option></select></label>' +
+      '<label>Tech<select data-pref="tech">' + techOpts + '</select></label>' +
+      '<label class="sw-slider">Zone buffer: "near" means within<div class="row"><input type="range" min="50" max="1000" step="25" data-pref="buffer" value="' + P.buffer + '"><output id="sw-buf">' + P.buffer + ' ft</output></div></label>' +
+      '<label>Stops over<select data-pref="minStop">' + [2, 3, 5, 10, 15, 20, 30].map(function (m) { return '<option value="' + m + '"' + (P.minStop == m ? ' selected' : '') + '>' + m + ' min</option>'; }).join('') + '</select></label>' +
+      (P.mode === 'live' ? '<label class="sw-check"><input type="checkbox" data-pref="hideYard"' + (P.hideYard ? ' checked' : '') + '> Hide yard / home stops</label>' : '') +
+      '<span class="sw-sp"></span>' +
+      '<button class="sw-btn" data-act="refresh">Refresh</button><button class="sw-btn" data-act="csv">Export CSV</button><button class="sw-btn pri" data-act="print">Print / PDF</button></div>' +
+      '<div class="sw-tabs sw-noprint">' + tabs.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (P.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+      '<p class="sw-status sw-noprint" id="sw-status" role="status"></p>' +
+      (P.mode === 'sample' ? '<div class="sw-banner sw-noprint"><b>Sample data.</b> Made-up techs, vans and job sites so you can see how it works. Switch to <b>Live data</b> to run it on your own fleet.</div>' : '') +
+      '<section id="sw-view"></section>' +
+      '<footer class="sw-sig"><div><p class="nm">Designed by Randy · Fleet Wolf</p><p>Geotab support and custom add-ins <span style="opacity:.5">· Service Wolf build ' + BUILD + '</span></p></div>' +
+      '<div><a href="mailto:randy@fleetwolf.com">randy@fleetwolf.com</a><a href="tel:+16263849013">626-384-9013</a><a href="https://www.fleetwolf.com" target="_blank" rel="noopener">www.fleetwolf.com</a></div></footer>' +
+      (phoneOpen ? '<div class="sw-modal sw-noprint" data-act="phone-close"><div class="sw-phone"><button class="x" data-act="phone-close" aria-label="Close">×</button><div class="scr" id="sw-phone-scr"></div></div></div>' : '');
+  }
+  function render() {
+    var root = $('swApp'); if (!root) return;
+    if (isDrive) return renderDrive(root, !hasApi());
+    var keep = $('sw-status') ? [$('sw-status').textContent, $('sw-status').className] : null;
+    shell();
+    if (keep) { $('sw-status').textContent = keep[0]; $('sw-status').className = keep[1]; }
+    root.classList.toggle('proof-print', P.tab === 'proof');
+    var v = $('sw-view');
+    if (loading) { v.innerHTML = '<div class="sw-empty">Loading service calls…</div>'; }
+    else if (!D) v.innerHTML = '';
+    else if (D.err) v.innerHTML = '<div class="sw-empty">' + esc(D.err) + '</div>';
+    else v.innerHTML = P.tab === 'detail' ? viewDetail() : P.tab === 'score' ? viewScore() : P.tab === 'proof' ? viewProof() : viewBoard();
+    ensureStyle();
+    if (phoneOpen) renderDrive($('sw-phone-scr'), true);
+    fitMap();
+  }
+  var mapW = 0, mapVisit = null;
+  function fitMap() {
+    var el = document.querySelector('#swApp .sw-map');
+    if (!el || !mapVisit) return;
+    var w = el.clientWidth;
+    if (w > 200 && Math.abs(w - mapW) > 4) { mapW = w; el.outerHTML = mapHtml(mapVisit, mapW, 380); }
+  }
+
+  // ---------- Today's board ----------
+  function kpis(list) {
+    var jobs = list.filter(function (v) { return v.site; }), un = list.length - jobs.length;
+    var g = { in: 0, near: 0, off: 0 }; jobs.forEach(function (v) { g[grade(v)]++; });
+    var avg = jobs.length ? sum(jobs, onSiteMin) / jobs.length : null;
+    var idle = sum(jobs, idleMin), gal = idle / 60 * IDLE_GPH;
+    var withCk = jobs.filter(function (v) { return v.cin; }).length, okCk = jobs.filter(function (v) { return checkState(v).k === 'ok'; }).length;
+    var flagged = jobs.filter(function (v) { var k = checkState(v).k; return k === 'far' || k === 'early'; }).length;
+    function seg(n, col) { return jobs.length ? '<i style="width:' + (n / jobs.length * 100) + '%;background:' + col + '"></i>' : ''; }
+    return '<div class="sw-kpis">' +
+      '<div class="sw-kpi" style="--c:var(--blue)"><div class="lab">Service calls</div><div class="num">' + jobs.length + '</div><div class="sub">' + (un ? un + ' unplanned stop' + (un > 1 ? 's' : '') + ' · ' : '') + (D.techs.length) + ' tech' + (D.techs.length === 1 ? '' : 's') + '</div></div>' +
+      '<div class="sw-kpi" style="--c:var(--in)"><div class="lab">Arrived in zone</div><div class="num">' + pctTxt(g.in, jobs.length) + '</div><div class="sub">' + g.near + ' near · ' + g.off + ' off-site (buffer ' + P.buffer + ' ft)</div><div class="meter">' + seg(g.in, 'var(--in)') + seg(g.near, 'var(--near)') + seg(g.off, 'var(--off)') + '</div></div>' +
+      '<div class="sw-kpi" style="--c:#7ee8ff"><div class="lab">Avg time on site</div><div class="num">' + (avg == null ? '—' : Math.round(avg)) + '<small>min</small></div><div class="sub">' + dur(sum(jobs, onSiteMin)) + ' on site in total</div></div>' +
+      '<div class="sw-kpi" style="--c:var(--idle)"><div class="lab">Idle at job sites</div><div class="num">' + Math.round(idle) + '<small>min</small></div><div class="sub">≈ ' + gal.toFixed(1) + ' gal · ' + money(gal * FUEL_PRICE) + ' fuel burned parked</div></div>' +
+      '<div class="sw-kpi" style="--c:' + (okCk / (jobs.length || 1) > .8 ? 'var(--in)' : 'var(--near)') + '"><div class="lab">Phone check-ins</div><div class="num">' + pctTxt(withCk, jobs.length) + '</div><div class="sub">' + okCk + ' match the GPS · ' + (jobs.length - withCk) + ' missing' + (flagged ? ' · ' + flagged + ' flagged' : '') + '</div></div>' +
+      '</div>';
+  }
+  function flagsFor(list) {
+    var f = [];
+    list.forEach(function (v) {
+      var g = grade(v), c = checkState(v), im = idleMin(v);
+      if (g === 'off') f.push([3, 'var(--off)', v, 'Parked ' + fmtFt(v.distFt) + ' from ' + v.siteName, v.tech + ' · ' + tm(v.arrive) + ' · outside the ' + P.buffer + ' ft buffer']);
+      if (c.k === 'far') f.push([3, 'var(--off)', v, 'Checked in ' + fmtFt(c.dist) + ' from the truck', v.tech + ' · ' + v.siteName + ' · ' + tm(v.cin.t)]);
+      else if (c.k === 'early') f.push([2, 'var(--off)', v, 'Checked in before the truck arrived', v.tech + ' · ' + v.siteName + ' · ' + Math.round(-c.gap) + ' min early']);
+      if (im >= 15) f.push([2, 'var(--idle)', v, 'Idled ' + Math.round(im) + ' min at ' + v.siteName, v.tech + ' · ' + money(im / 60 * IDLE_GPH * FUEL_PRICE) + ' of fuel']);
+      if (!v.site && onSiteMin(v) >= 20) f.push([1, 'var(--un)', v, dur(onSiteMin(v)) + ' unplanned stop', v.tech + ' · ' + tm(v.arrive) + ' · not near any job site']);
+      if (c.k === 'miss') f.push([1, 'var(--near)', v, 'No phone check-in at ' + v.siteName, v.tech + ' · truck arrived ' + tm(v.arrive)]);
+      else if (c.k === 'late') f.push([1, 'var(--near)', v, 'Late check-in at ' + v.siteName, v.tech + ' · ' + Math.round(c.gap) + ' min after the truck arrived']);
+    });
+    return f.sort(function (a, b) { return b[0] - a[0] || a[2].arrive - b[2].arrive; });
+  }
+  function gantt(list) {
+    var dayStart = +parseDay(P.day), dayEnd = dayStart + DAY;
+    var day = list.filter(function (v) { return +v.arrive >= dayStart && +v.arrive < dayEnd; });
+    if (!day.length) return '<div class="sw-empty">No stops on ' + dshort(dayStart) + '.</div>';
+    var lo = Math.min.apply(null, day.map(function (v) { return +v.arrive; })), hi = Math.max.apply(null, day.map(function (v) { return v.depart ? +v.depart : Date.now(); }));
+    var h0 = Math.floor((lo - dayStart) / HOUR), h1 = Math.ceil((hi - dayStart) / HOUR);
+    if (h1 - h0 < 4) h1 = h0 + 4;
+    var a = dayStart + h0 * HOUR, b = dayStart + h1 * HOUR, span = b - a;
+    function x(t) { return ((t - a) / span * 100).toFixed(3) + '%'; }
+    var hours = ''; for (var hh = h0; hh <= h1; hh++) hours += '<div class="sw-hr" style="left:' + x(dayStart + hh * HOUR) + '"></div>';
+    var axis = ''; for (hh = h0; hh <= h1; hh++) axis += '<span style="left:' + x(dayStart + hh * HOUR) + '">' + new Date(dayStart + hh * HOUR).toLocaleTimeString(undefined, { hour: 'numeric' }) + '</span>';
+    var byTech = {}; day.forEach(function (v) { (byTech[v.techId] = byTech[v.techId] || []).push(v); });
+    var now = Date.now(), nowLine = now > a && now < b ? '<div class="sw-now" style="left:' + x(now) + '" title="Now"></div>' : '';
+    var rows = D.techs.filter(function (t) { return byTech[t.id]; }).map(function (t) {
+      var blocks = byTech[t.id].map(function (v) {
+        var g = grade(v), e = v.depart ? +v.depart : now, w = (e - v.arrive) / span * 100;
+        var idl = v.idle.map(function (s) { return '<div class="idl" style="left:' + ((s[0] - v.arrive) / (e - v.arrive) * 100) + '%;width:' + ((s[1] - s[0]) / (e - v.arrive) * 100) + '%"></div>'; }).join('');
+        var c = checkState(v), pin = v.cin ? '<div class="sw-pin ' + (c.k === 'ok' ? 'ok' : 'bad') + '" style="left:' + x(v.cin.t) + '" title="Phone check-in ' + tm(v.cin.t) + '"></div>' : '';
+        var tip = v.siteName + ' — ' + GR[g].label + (v.distFt ? ' (' + fmtFt(v.distFt) + ')' : '') + '\n' + tm(v.arrive) + '–' + (v.depart ? tm(v.depart) : 'now') + ' · ' + dur(onSiteMin(v)) + (v.idle.length ? ' · idle ' + Math.round(idleMin(v)) + ' min' : '') + '\nCheck-in: ' + c.label;
+        return '<div class="sw-blk ' + g + '" data-visit="' + esc(v.id) + '" style="left:' + x(+v.arrive) + ';width:' + w + '%" title="' + esc(tip) + '">' + idl + (w > 5 ? '<span class="lbl">' + esc(v.site ? v.siteName.split(' ')[0] + ' ' + (v.siteName.split(' ')[1] || '') : 'Stop') + '</span>' : '') + '</div>' + pin;
+      }).join('');
+      return '<div class="sw-grow"><div class="who">' + esc(t.name) + '<small>' + esc(t.truck) + '</small></div><div class="sw-track">' + hours + blocks + nowLine + '</div></div>';
+    }).join('');
+    return '<div class="sw-gantt">' + rows + '<div class="sw-axis"><div></div><div class="t">' + axis + '</div></div></div>' +
+      '<div class="sw-legend"><span><i style="background:var(--in)"></i>In zone</span><span><i style="background:var(--near)"></i>Near zone</span><span><i style="background:var(--off)"></i>Off-site</span><span><i style="background:repeating-linear-gradient(45deg,#6d7a84 0 3px,#56636d 3px 6px)"></i>Unplanned stop</span><span><i style="background:repeating-linear-gradient(135deg,#7a4a00 0 2px,var(--near) 2px 4px)"></i>Engine idling</span><span><i style="background:#7ee8ff;border-radius:50%"></i>Phone check-in</span></div>';
+  }
+  function visitRows(list, withDate) {
+    return list.map(function (v) {
+      var c = checkState(v), im = idleMin(v);
+      return '<tr data-visit="' + esc(v.id) + '"><td><b>' + esc(v.tech) + '</b><div class="muted">' + esc(v.truck) + '</div></td>' +
+        '<td><b>' + esc(v.siteName) + '</b><div class="muted">' + esc(v.addr || (v.site ? '' : 'Not near a job site')) + '</div></td>' +
+        '<td>' + (withDate ? '<span class="muted">' + dshort(v.arrive) + '</span> ' : '') + tm(v.arrive) + '</td>' +
+        '<td>' + zoneChip(v) + '</td>' +
+        '<td class="num">' + dur(onSiteMin(v)) + '</td>' +
+        '<td>' + (im ? '<span class="bar" style="width:' + Math.min(70, im * 2) + 'px"></span>' + Math.round(im) + ' min' : '<span class="muted">none</span>') + '</td>' +
+        '<td>' + (v.depart ? tm(v.depart) : '<span class="chip live">On site now</span>') + '</td>' +
+        '<td><span class="chip ' + c.k + '">' + esc(c.label) + '</span>' + (v.cin && v.cin.wo ? '<div class="muted">' + esc(v.cin.wo) + '</div>' : '') + '</td></tr>';
+    }).join('');
+  }
+  function viewBoard() {
+    var list = visible();
+    if (!list.length) return kpis(list) + '<div class="sw-card"><div class="sw-empty">No stops over ' + P.minStop + ' min in this period.</div></div>';
+    var f = flagsFor(list);
+    var flags = f.length ? f.slice(0, 12).map(function (x) { return '<div class="sw-flag" data-visit="' + esc(x[2].id) + '"><span class="dot" style="background:' + x[1] + '"></span><div><b>' + esc(x[3]) + '</b><small>' + esc(x[4]) + '</small></div></div>'; }).join('') + (f.length > 12 ? '<small style="color:var(--muted)">+' + (f.length - 12) + ' more in the table below</small>' : '')
+      : '<div class="sw-empty">Nothing to look at. Every truck parked in its zone and every tech checked in.</div>';
+    return kpis(list) +
+      '<div class="sw-grid2"><div class="sw-card"><h2>Day at a glance <span>' + dlong(parseDay(P.day)) + ' · click a block for the map</span></h2>' + gantt(list) + '</div>' +
+      '<div class="sw-card"><h2>Needs a look <span>' + f.length + '</span></h2><div class="sw-flags">' + flags + '</div></div></div>' +
+      '<div class="sw-card"><h2>Every stop <span>' + list.length + ' stops · click a row for the timeline and map</span></h2><div class="sw-scroll"><table class="sw-table"><thead><tr><th>Tech / truck</th><th>Job site</th><th>Arrived</th><th>Zone</th><th class="num">Time on site</th><th>Idle in zone</th><th>Departed</th><th>Phone check-in</th></tr></thead><tbody>' + visitRows(list, P.span > 1) + '</tbody></table></div></div>';
+  }
+
+  // ---------- Visit timeline & map ----------
+  function proj(lat, lng, z) { var s = 256 * Math.pow(2, z), sn = Math.sin(lat * Math.PI / 180); return [(lng + 180) / 360 * s, (0.5 - Math.log((1 + sn) / (1 - sn)) / (4 * Math.PI)) * s]; }
+  function mapHtml(v, W, H) {
+    var pts = [[v.lat, v.lng]], bufDeg = (v.site ? P.buffer : 150) / FT_PER_DEG;
+    if (v.site) v.site.pts.forEach(function (p) { pts.push([p[0] + bufDeg, p[1]], [p[0] - bufDeg, p[1]], [p[0], p[1] + bufDeg * 1.2], [p[0], p[1] - bufDeg * 1.2]); });
+    if (v.cin && v.cin.lat != null) pts.push([v.cin.lat, v.cin.lng]);
+    var z = 19, mn, mx;
+    for (; z > 9; z--) {
+      var px = pts.map(function (p) { return proj(p[0], p[1], z); });
+      mn = [Math.min.apply(null, px.map(function (p) { return p[0]; })), Math.min.apply(null, px.map(function (p) { return p[1]; }))];
+      mx = [Math.max.apply(null, px.map(function (p) { return p[0]; })), Math.max.apply(null, px.map(function (p) { return p[1]; }))];
+      if (mx[0] - mn[0] <= W - 90 && mx[1] - mn[1] <= H - 90) break;
+    }
+    var ox = (mn[0] + mx[0]) / 2 - W / 2, oy = (mn[1] + mx[1]) / 2 - H / 2, n = Math.pow(2, z), tiles = '';
+    for (var tx = Math.floor(ox / 256); tx <= Math.floor((ox + W) / 256); tx++) for (var ty = Math.floor(oy / 256); ty <= Math.floor((oy + H) / 256); ty++) {
+      if (ty < 0 || ty >= n) continue;
+      var wx = ((tx % n) + n) % n, src = P.mapStyle === 'street' ? 'https://tile.openstreetmap.org/' + Math.min(z, 19) + '/' + wx + '/' + ty + '.png'
+        : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + ty + '/' + wx;
+      tiles += '<img alt="" class="' + (P.mapStyle === 'street' ? 'st' : '') + '" src="' + src + '" style="left:' + (tx * 256 - ox) + 'px;top:' + (ty * 256 - oy) + 'px">';
+    }
+    function P2(lat, lng) { var p = proj(lat, lng, z); return [p[0] - ox, p[1] - oy]; }
+    function line(arr) { return arr.map(function (p) { var q = P2(p[0], p[1]); return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' '); }
+    var ftPx = 156543.03392 * Math.cos(v.lat * Math.PI / 180) / n * 3.28084;
+    var g = grade(v), col = { in: '#4fe3a1', near: '#ffcb73', off: '#ff8f86', un: '#b7c3cc' }[g];
+    var svg = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">';
+    if (v.site) {
+      var poly = line(v.site.pts), bw = Math.max(2, P.buffer / ftPx * 2);
+      svg += '<defs><mask id="swm"><rect width="100%" height="100%" fill="#fff"/><polygon points="' + poly + '" fill="#000"/></mask></defs>' +
+        '<polygon points="' + poly + '" fill="none" stroke="#ffcb73" stroke-opacity=".34" stroke-width="' + bw.toFixed(1) + '" stroke-linejoin="round" mask="url(#swm)"/>' +
+        '<polygon points="' + poly + '" fill="#00A8E8" fill-opacity=".22" stroke="#00A8E8" stroke-width="2.5"/>';
+      var cz = P2(v.site.c[0], v.site.c[1]);
+    }
+    if (v.pathIn && v.pathIn.length > 1) svg += '<polyline points="' + line(v.pathIn) + '" fill="none" stroke="#7ee8ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity=".9"/>';
+    if (v.pathOut && v.pathOut.length > 1) svg += '<polyline points="' + line(v.pathOut) + '" fill="none" stroke="#c9d3da" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round" opacity=".75"/>';
+    var sp = P2(v.lat, v.lng);
+    if (v.site && v.distFt > 0 && v.nearPt) {
+      var np = P2(v.nearPt[0], v.nearPt[1]), mxp = [(sp[0] + np[0]) / 2, (sp[1] + np[1]) / 2];
+      svg += '<line x1="' + sp[0] + '" y1="' + sp[1] + '" x2="' + np[0] + '" y2="' + np[1] + '" stroke="' + col + '" stroke-width="2" stroke-dasharray="5 4"/>' +
+        '<g transform="translate(' + mxp[0].toFixed(1) + ',' + mxp[1].toFixed(1) + ')"><rect x="-38" y="-11" width="76" height="22" rx="11" fill="#06131f" stroke="' + col + '"/><text text-anchor="middle" y="4.5" font-size="12" font-weight="700" fill="' + col + '">' + fmtFt(v.distFt) + '</text></g>';
+    }
+    if (v.site) svg += '<text x="' + cz[0].toFixed(1) + '" y="' + (cz[1] - 4).toFixed(1) + '" text-anchor="middle" font-size="12" font-weight="800" fill="#fff" stroke="#06131f" stroke-width="3" paint-order="stroke">' + esc(v.siteName) + '</text>';
+    if (v.cin && v.cin.lat != null) {
+      var cp = P2(v.cin.lat, v.cin.lng), cok = checkState(v).k === 'ok';
+      svg += '<g transform="translate(' + cp[0].toFixed(1) + ',' + cp[1].toFixed(1) + ')"><rect x="-8" y="-12" width="16" height="24" rx="4" fill="' + (cok ? '#7ee8ff' : '#ff8f86') + '" stroke="#06131f" stroke-width="2"/><rect x="-5" y="-8" width="10" height="14" rx="1" fill="#06131f" opacity=".55"/>' +
+        '<text x="12" y="-6" font-size="11" font-weight="700" fill="#fff" stroke="#06131f" stroke-width="3" paint-order="stroke">Phone check-in ' + tm(v.cin.t) + '</text></g>';
+    }
+    svg += '<g transform="translate(' + sp[0].toFixed(1) + ',' + sp[1].toFixed(1) + ')"><circle r="15" fill="' + col + '" opacity=".25"/><circle r="9" fill="' + col + '" stroke="#06131f" stroke-width="3"/>' +
+      '<text x="14" y="18" font-size="12" font-weight="800" fill="#fff" stroke="#06131f" stroke-width="3" paint-order="stroke">' + esc(v.truck) + ' parked ' + tm(v.arrive) + '</text></g>';
+    var sbFt = [25, 50, 100, 200, 250, 500, 1000, 2000, 5280].filter(function (f) { return f / ftPx < 130; }).pop() || 25;
+    svg += '<g transform="translate(' + (W - 30 - sbFt / ftPx).toFixed(1) + ',' + (H - 26) + ')"><rect x="-6" y="-16" width="' + (sbFt / ftPx + 12).toFixed(1) + '" height="26" rx="5" fill="rgba(6,19,31,.75)"/><line x1="0" y1="2" x2="' + (sbFt / ftPx).toFixed(1) + '" y2="2" stroke="#fff" stroke-width="3"/><text x="' + (sbFt / ftPx / 2).toFixed(1) + '" y="-4" text-anchor="middle" font-size="11" fill="#fff">' + (sbFt >= 5280 ? '1 mi' : sbFt + ' ft') + '</text></g>';
+    svg += '</svg>';
+    var legend = '<div class="legend"><div><i style="background:rgba(0,168,232,.5);border:1px solid #00A8E8"></i>Job-site zone</div>' + (v.site ? '<div><i style="background:rgba(255,203,115,.3)"></i>' + P.buffer + ' ft buffer ("near")</div>' : '') +
+      '<div><i style="background:#7ee8ff"></i>Drive in</div><div><i style="background:#c9d3da"></i>Drive out</div></div>';
+    return '<div class="sw-map" style="height:' + H + 'px;width:100%">' + tiles + svg + legend + '<span class="attr">' + (P.mapStyle === 'street' ? '© OpenStreetMap contributors' : 'Imagery © Esri, Maxar, Earthstar Geographics') + '</span>' +
+      '<div class="sw-mstyle sw-noprint"><button data-map="sat" class="' + (P.mapStyle !== 'street' ? 'on' : '') + '">Satellite</button><button data-map="street" class="' + (P.mapStyle === 'street' ? 'on' : '') + '">Street</button></div></div>';
+  }
+  function timelineHtml(v) {
+    var a = +v.arrive, d = v.depart ? +v.depart : Date.now(), padT = Math.max(10 * MIN, (d - a) * .14);
+    var marks = [a, d]; if (v.cin) marks.push(v.cin.t); if (v.cout) marks.push(v.cout.t);
+    var t0 = Math.min.apply(null, marks) - padT, t1 = Math.max.apply(null, marks) + padT, sp = t1 - t0;
+    function x(t) { return ((t - t0) / sp * 100).toFixed(2) + '%'; }
+    var g = grade(v), html = '<div class="sw-tl">';
+    html += '<div class="ln" style="left:0;width:' + x(a) + '"></div><div class="ln" style="left:' + x(d) + ';right:0;background:#c9d3da"></div>';
+    html += '<div class="site" style="left:' + x(a) + ';width:' + ((d - a) / sp * 100) + '%;background:' + GR[g].col + '">' +
+      v.idle.map(function (s) { return '<div class="idl" style="left:' + ((s[0] - a) / (d - a) * 100) + '%;width:' + ((s[1] - s[0]) / (d - a) * 100) + '%" title="Idling ' + Math.round((s[1] - s[0]) / MIN) + ' min"></div>'; }).join('') +
+      '<span style="position:relative;background:' + GR[g].col + ';padding:1px 6px;border-radius:4px">' + (v.site ? 'On site' : 'Stopped') + ' · ' + dur(onSiteMin(v)) + (v.idle.length ? ' · idle ' + Math.round(idleMin(v)) + ' min' : '') + '</span></div>';
+    var c = checkState(v);
+    if (v.cin) html += '<div class="mk ' + (c.k === 'ok' ? 'ph' : 'bad') + '" style="left:' + x(v.cin.t) + '"><b>📱 In ' + tm(v.cin.t) + '</b>' + esc(v.cin.wo || '') + '</div>';
+    if (v.cout) html += '<div class="mk ph" style="left:' + x(v.cout.t) + '"><b>📱 Out ' + tm(v.cout.t) + '</b>&nbsp;</div>';
+    html += '<div class="tk" style="left:' + x(a) + '"><b>' + tm(a) + '</b>Arrived</div>';
+    html += '<div class="tk" style="left:' + x(d) + '"><b>' + (v.depart ? tm(d) : 'Now') + '</b>' + (v.depart ? 'Departed' : 'Still there') + '</div>';
+    return html + '</div><div class="sw-legend" style="margin-top:0"><span><i style="background:var(--blue);opacity:.6"></i>Driving in</span><span><i style="background:' + GR[g].col + '"></i>Parked at site (' + GR[g].label.toLowerCase() + ')</span><span><i style="background:repeating-linear-gradient(135deg,#7a4a00 0 2px,var(--near) 2px 4px)"></i>Engine idling</span><span><i style="background:#c9d3da"></i>Driving out</span></div>';
+  }
+  function viewDetail() {
+    var list = visible();
+    if (!list.length) return '<div class="sw-card"><div class="sw-empty">No stops in this period.</div></div>';
+    var v = list.filter(function (x) { return x.id === selId; })[0];
+    if (!v) { var f = flagsFor(list); v = f.length ? f[0][2] : list[0]; selId = v.id; }
+    loadPath(v); mapVisit = v;
+    var side = list.map(function (x) {
+      var g = grade(x);
+      return '<div class="sw-vi' + (x.id === v.id ? ' on' : '') + '" style="--c:' + GR[g].col + '" data-visit="' + esc(x.id) + '"><b>' + esc(x.siteName) + '</b><small>' + (P.span > 1 ? dshort(x.arrive) + ' · ' : '') + tm(x.arrive) + '–' + (x.depart ? tm(x.depart) : 'now') + ' · ' + esc(x.tech) + '</small></div>';
+    }).join('');
+    var c = checkState(v), im = idleMin(v), g = grade(v);
+    var facts = [
+      ['Arrived', tm(v.arrive), dlong(v.arrive)],
+      ['Zone', GR[g].label, v.site ? (v.distFt > 0 ? fmtFt(v.distFt) + ' outside the zone edge' : 'Parked inside the zone') : 'No job site within ½ mile'],
+      ['Time on site', dur(onSiteMin(v)), v.depart ? 'Engine-off to next trip' : 'Still parked'],
+      ['Departed', v.depart ? tm(v.depart) : 'Still there', v.depart ? 'Next trip started' : ''],
+      ['Idle in zone', im ? Math.round(im) + ' min' : 'None', im ? '≈ ' + money(im / 60 * IDLE_GPH * FUEL_PRICE) + ' of fuel' : 'Engine off while parked'],
+      ['Phone check-in', v.cin ? tm(v.cin.t) : '—', c.label],
+      ['Phone check-out', v.cout ? tm(v.cout.t) : '—', v.cout && v.depart ? Math.round((v.depart - v.cout.t) / MIN) + ' min before the truck left' : v.site ? 'Not checked out' : ''],
+      ['Work order', v.cin && v.cin.wo ? v.cin.wo : '—', v.cin ? 'Entered by ' + esc(v.cin.user || v.tech) : 'No check-in']
+    ];
+    return '<div class="sw-detail"><div class="sw-card sw-noprint"><h2>Stops <span>' + list.length + '</span></h2><div class="sw-vlist">' + side + '</div></div>' +
+      '<div class="sw-card"><div class="sw-dhead"><div><h2>' + esc(v.siteName) + '</h2><p>' + esc(v.addr ? v.addr + ' · ' : '') + esc(v.tech) + ' · ' + esc(v.truck) + '</p></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' + zoneChip(v) + '<span class="chip ' + c.k + '">' + esc(c.label) + '</span>' +
+      (v.site ? '<button class="sw-btn sw-noprint" data-act="proof-site" data-site="' + esc(v.site.id) + '">Proof of service →</button>' : '') + '</div></div>' +
+      mapHtml(v, mapW || Math.max(480, Math.min(1000, (window.innerWidth || 1200) - 420)), 380) +
+      timelineHtml(v) +
+      '<div class="sw-facts">' + facts.map(function (f) { return '<div class="sw-fact"><div class="lab">' + f[0] + '</div><div class="val">' + esc(f[1]) + '</div><div class="sub">' + esc(f[2]) + '</div></div>'; }).join('') + '</div></div></div>';
+  }
+
+  // ---------- Tech scorecard ----------
+  function viewScore() {
+    var list = visible(); if (!list.length) return '<div class="sw-card"><div class="sw-empty">No stops in this period.</div></div>';
+    var by = {}; list.forEach(function (v) { (by[v.techId] = by[v.techId] || []).push(v); });
+    var rows = D.techs.filter(function (t) { return by[t.id]; }).map(function (t) {
+      var all = by[t.id], jobs = all.filter(function (v) { return v.site; }), g = { in: 0, near: 0, off: 0 };
+      jobs.forEach(function (v) { g[grade(v)]++; });
+      var ck = jobs.filter(function (v) { return v.cin; }), ok = jobs.filter(function (v) { return checkState(v).k === 'ok'; });
+      var gaps = ck.map(function (v) { return Math.abs((v.cin.t - v.arrive) / MIN); });
+      var days = {}; all.forEach(function (v) { var k = ymd(v.arrive); days[k] = days[k] || [Infinity, 0]; days[k][0] = Math.min(days[k][0], +v.arrive); days[k][1] = Math.max(days[k][1], v.depart ? +v.depart : Date.now()); });
+      var dk = Object.keys(days);
+      return { t: t, calls: jobs.length, un: all.length - jobs.length, avg: jobs.length ? sum(jobs, onSiteMin) / jobs.length : 0, inP: jobs.length ? g.in / jobs.length : 0, g: g,
+        idle: sum(jobs, idleMin), ckP: jobs.length ? ck.length / jobs.length : 0, okP: jobs.length ? ok.length / jobs.length : 0, gap: gaps.length ? sum(gaps) / gaps.length : null,
+        first: dk.length === 1 ? days[dk[0]][0] : null, last: dk.length === 1 ? days[dk[0]][1] : null, days: dk.length };
+    });
+    function best(f, dir) { return rows.slice().sort(function (a, b) { return dir * (f(b) - f(a)); })[0]; }
+    var bIn = best(function (r) { return r.inP + r.calls / 1000; }, 1), bIdle = best(function (r) { return r.idle; }, 1), bCk = best(function (r) { return r.okP + r.calls / 1000; }, 1);
+    function meter(p, col) { return '<span class="pct"><span class="trk"><i style="width:' + Math.round(p * 100) + '%;background:' + col + '"></i></span>' + Math.round(p * 100) + '%</span>'; }
+    var maxIdle = Math.max.apply(null, rows.map(function (r) { return r.idle; })) || 1;
+    return '<div class="sw-hl">' +
+      '<div class="sw-card"><div class="lab">Best at parking in the zone</div><b style="color:var(--in)">' + esc(bIn.t.name) + '</b><small>' + Math.round(bIn.inP * 100) + '% of ' + bIn.calls + ' calls inside the zone</small></div>' +
+      '<div class="sw-card"><div class="lab">Most idle at job sites</div><b style="color:var(--idle)">' + esc(bIdle.t.name) + '</b><small>' + Math.round(bIdle.idle) + ' min idling · ≈ ' + money(bIdle.idle / 60 * IDLE_GPH * FUEL_PRICE) + ' fuel</small></div>' +
+      '<div class="sw-card"><div class="lab">Check-in champ</div><b style="color:#7ee8ff">' + esc(bCk.t.name) + '</b><small>' + Math.round(bCk.okP * 100) + '% of calls checked in on arrival</small></div></div>' +
+      '<div class="sw-card"><h2>Tech scorecard <span>' + (P.span > 1 ? 'last ' + P.span + ' days' : dlong(parseDay(P.day))) + ' · buffer ' + P.buffer + ' ft</span></h2><div class="sw-scroll"><table class="sw-table"><thead><tr><th>Tech</th><th class="num">Calls</th><th class="num">Avg on site</th><th>In zone</th><th>Near / off-site</th><th>Idle at sites</th><th>Checked in</th><th>Matches GPS</th><th class="num">Avg check-in gap</th>' + (P.span === 1 || P.span === '1' ? '<th>First arrival</th><th>Last departure</th>' : '<th class="num">Days</th>') + '<th class="num">Unplanned</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr><td><b>' + esc(r.t.name) + '</b><div class="muted">' + esc(r.t.truck) + '</div></td><td class="num">' + r.calls + '</td><td class="num">' + dur(r.avg) + '</td><td>' + meter(r.inP, 'var(--in)') + '</td>' +
+          '<td><span class="chip near">' + r.g.near + '</span> <span class="chip off">' + r.g.off + '</span></td>' +
+          '<td><span class="bar" style="width:' + Math.round(r.idle / maxIdle * 80) + 'px"></span>' + Math.round(r.idle) + ' min</td>' +
+          '<td>' + meter(r.ckP, '#7ee8ff') + '</td><td>' + meter(r.okP, r.okP >= .8 ? 'var(--in)' : 'var(--near)') + '</td><td class="num">' + (r.gap == null ? '—' : Math.round(r.gap) + ' min') + '</td>' +
+          (P.span == 1 ? '<td>' + tm(r.first) + '</td><td>' + tm(r.last) + '</td>' : '<td class="num">' + r.days + '</td>') + '<td class="num">' + (r.un || '—') + '</td></tr>';
+      }).join('') + '</tbody></table></div></div>';
+  }
+
+  // ---------- Proof of service ----------
+  function viewProof() {
+    var list = visible().filter(function (v) { return v.site; });
+    if (!list.length) return '<div class="sw-card"><div class="sw-empty">No job-site visits in this period.</div></div>';
+    var sites = {}; list.forEach(function (v) { (sites[v.site.id] = sites[v.site.id] || { site: v.site, visits: [] }).visits.push(v); });
+    var keys = Object.keys(sites).sort(function (a, b) { return sites[b].visits.length - sites[a].visits.length || sites[a].site.name.localeCompare(sites[b].site.name); });
+    if (!siteSel || !sites[siteSel]) siteSel = keys[0];
+    var S = sites[siteSel], vs = S.visits, rg = rangeDates();
+    var total = sum(vs, onSiteMin), verified = vs.filter(function (v) { return grade(v) !== 'off'; }).length;
+    var pick = '<div class="sw-bar sw-noprint" style="justify-content:space-between"><label>Job site<select data-act="site">' + keys.map(function (k) { return '<option value="' + esc(k) + '"' + (k === siteSel ? ' selected' : '') + '>' + esc(sites[k].site.name) + ' (' + sites[k].visits.length + ')</option>'; }).join('') + '</select></label>' +
+      '<span style="color:var(--muted);font-size:13px;max-width:520px">A clean report to send the end customer. Tip: pick <b>30 days ending</b> above for a monthly report, then Print / PDF.</span></div>';
+    var rows = vs.map(function (v) {
+      var g = grade(v), c = checkState(v);
+      var gps = g === 'in' ? '<span class="ok">✓ Inside site</span>' : g === 'near' ? '<span class="wn">✓ At site (' + fmtFt(v.distFt) + ')</span>' : '<span class="bd">Parked ' + fmtFt(v.distFt) + ' away</span>';
+      return '<tr><td>' + dlong(v.arrive) + '</td><td>' + esc(v.tech) + '</td><td>' + tm(v.arrive) + '</td><td>' + (v.depart ? tm(v.depart) : 'On site') + '</td><td>' + dur(onSiteMin(v)) + '</td><td>' + gps + '</td><td>' + (v.cin ? '<span class="' + (c.k === 'ok' ? 'ok' : 'wn') + '">' + tm(v.cin.t) + '</span>' + (v.cin.wo ? ' · ' + esc(v.cin.wo) : '') : '—') + '</td></tr>';
+    }).join('');
+    return '<div class="sw-pview">' + pick + '<div class="sw-paper"><div class="ph"><div><h2>Proof of Service</h2><div class="meta">' + esc(S.site.name) + (S.site.addr ? ' · ' + esc(S.site.addr) : '') + '<br>' + dshort(rg.from) + ' – ' + dlong(new Date(+rg.to - 1)) + '</div></div>' + logoTag() + '</div>' +
+      '<div class="sum"><div><span>Visits</span><b>' + vs.length + '</b></div><div><span>Time on site</span><b>' + dur(total) + '</b></div><div><span>Avg per visit</span><b>' + dur(total / vs.length) + '</b></div><div><span>GPS verified</span><b>' + verified + ' / ' + vs.length + '</b></div></div>' +
+      '<h3>Visit log</h3><table><thead><tr><th>Date</th><th>Technician</th><th>Arrived</th><th>Departed</th><th>On site</th><th>GPS location</th><th>Tech check-in</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<div class="foot"><span>Arrival and departure times are recorded automatically by the vehicle\'s GPS tracking device, not entered by hand.</span><span>Service Wolf by Fleet Wolf · www.fleetwolf.com</span></div></div></div>';
+  }
+
+  // ---------- CSV ----------
+  function csv() {
+    var list = visible(), head = ['Date', 'Tech', 'Truck', 'Job site', 'Arrived', 'Departed', 'Minutes on site', 'Zone', 'Feet outside zone', 'Idle minutes', 'Check-in', 'Check-in status', 'Work order', 'Check-out'];
+    var lines = [head].concat(list.map(function (v) {
+      var c = checkState(v);
+      return [ymd(v.arrive), v.tech, v.truck, v.siteName, tm(v.arrive), v.depart ? tm(v.depart) : 'on site', Math.round(onSiteMin(v)), GR[grade(v)].label, v.distFt == null ? '' : Math.round(v.distFt), Math.round(idleMin(v)), v.cin ? tm(v.cin.t) : '', c.label, v.cin ? v.cin.wo : '', v.cout ? tm(v.cout.t) : ''];
+    })).map(function (r) { return r.map(function (x) { x = String(x == null ? '' : x); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; }).join(','); }).join('\r\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines], { type: 'text/csv' })); a.download = 'service-wolf-' + P.day + '.csv';
+    document.body.appendChild(a); a.click(); setTimeout(function () { a.remove(); }, 500);
+  }
+
+  // ---------- Geotab Drive: job check-in ----------
+  function phonePos() {
+    return new Promise(function (res) {
+      var g = (api && api.mobile && api.mobile.geolocation) || (navigator && navigator.geolocation), done = false;
+      if (!g || !g.getCurrentPosition) return res(null);
+      var to = setTimeout(function () { if (!done) { done = true; res(null); } }, 9000);
+      try {
+        g.getCurrentPosition(function (p) { if (done) return; done = true; clearTimeout(to); res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, src: 'phone' }); },
+          function () { if (!done) { done = true; clearTimeout(to); res(null); } }, { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 });
+      } catch (e) { done = true; res(null); }
+    });
+  }
+  async function truckPos(dev) {
+    try { var r = await call('Get', { typeName: 'DeviceStatusInfo', search: { deviceSearch: { id: dev } } }); if (r && r[0] && r[0].latitude) return { lat: r[0].latitude, lng: r[0].longitude, src: 'truck' }; } catch (e) { }
+    return null;
+  }
+  var driveZones = null;
+  async function driveInit(demo) {
+    DR.msg = ''; DR.demo = demo;
+    if (demo) {
+      var s = getSampleSites()[0];
+      DR.dev = 'demoPhone'; DR.devName = 'Van 101'; DR.user = 'Alex Moreno'; driveZones = getSampleSites();
+      DR.pos = { lat: s.lat + 0.00008, lng: s.lng - 0.00005, acc: 8, src: 'phone' };
+      DR.checks = demoChecks.slice();
+    } else {
+      var sess = await getSession();
+      DR.user = sess.userName || '';
+      DR.dev = driveState && driveState.device && driveState.device.id || null;
+      DR.devName = '';
+      if (DR.dev) { try { var dv = await call('Get', { typeName: 'Device', search: { id: DR.dev } }); DR.devName = dv[0] && dv[0].name || ''; } catch (e) { } }
+      if (!driveZones) {
+        try {
+          driveZones = (await call('Get', { typeName: 'Zone', resultsLimit: 5000 })).filter(function (z) { return z.points && z.points.length > 2; })
+            .map(function (z) { return prepZone({ id: z.id, name: z.name, pts: z.points.map(function (p) { return [p.y, p.x]; }), types: (z.zoneTypes || []).map(function (t) { return typeof t === 'string' ? t : t && t.id; }) }); });
+        } catch (e) { driveZones = []; }
+      }
+      await driveLoadChecks();
+      DR.pos = null; drawDrive();
+      DR.pos = (await phonePos()) || (DR.dev ? await truckPos(DR.dev) : null); DR.posAt = Date.now();
+    }
+    locate(); drawDrive();
+  }
+  function locate() {
+    DR.site = null;
+    if (DR.pos && driveZones) { var nz = nearestZone(DR.pos.lat, DR.pos.lng, driveZones); if (nz && nz.ft <= 1000) DR.site = { name: nz.zone.name, ft: nz.ft }; }
+  }
+  async function driveLoadChecks() {
+    try {
+      var recs = await call('Get', { typeName: 'AddInData', search: { addInId: ADDIN_ID } }), start = +new Date(new Date().setHours(0, 0, 0, 0));
+      DR.checks = recs.map(function (r) { var d = details(r); return d.type === 'swCheck' ? { kind: d.kind, t: +new Date(d.t), wo: d.wo, site: d.site, dev: d.dev, user: d.user } : null; })
+        .filter(function (c) { return c && c.t >= start && (c.user === DR.user || (DR.dev && c.dev === DR.dev)); }).sort(function (a, b) { return a.t - b.t; });
+    } catch (e) { DR.checks = []; }
+  }
+  function openCheck() { var last = DR.checks[DR.checks.length - 1]; return last && last.kind === 'in' ? last : null; }
+  var driveEl = null;
+  function renderDrive(el, demo) {
+    driveEl = el;
+    if (!DR.started || DR.demo !== demo) { DR.started = true; DR.demo = demo; driveInit(demo); }
+    drawDrive();
+  }
+  function drawDrive() {
+    var el = driveEl; if (!el) return;
+    var open = openCheck(), wo = el.querySelector('#sw-wo') ? el.querySelector('#sw-wo').value : (open ? open.wo : '');
+    var loc = !DR.pos ? '<div class="big">Finding your location…</div><div style="color:var(--muted);font-size:13px">Using the phone GPS, then the truck</div>'
+      : DR.site ? '<div class="big">' + esc(DR.site.name) + '</div><div style="margin-top:6px">' + (DR.site.ft === 0 ? '<span class="chip in">Inside the job-site zone</span>' : '<span class="chip near">' + fmtFt(DR.site.ft) + ' from the zone</span>') + '</div>'
+        : '<div class="big">No job site nearby</div><div style="color:var(--muted);font-size:13px">You can still check in. The office sees where you were.</div>';
+    el.innerHTML = '<div class="sw-drive">' +
+      '<div class="hd">' + logoTag() + '<div><h1>Job check-in</h1><p>Service Wolf · ' + esc(DR.devName || 'No vehicle picked') + (DR.user ? ' · ' + esc(DR.user) : '') + '</p></div></div>' +
+      (open ? '<div class="sw-dcard sw-onsite"><div class="lab" style="color:#9ff3cf">Checked in</div><div class="big">' + esc(open.site || 'Job') + '</div><div style="color:#bfe9d6">Since ' + tm(open.t) + (open.wo ? ' · ' + esc(open.wo) : '') + '</div></div>' : '') +
+      '<div class="sw-dcard"><div class="lab">📍 You are at' + (DR.pos ? ' <span style="text-transform:none;letter-spacing:0;font-weight:500">(' + (DR.pos.src === 'truck' ? 'truck GPS' : 'phone GPS' + (DR.pos.acc ? ' ±' + Math.round(DR.pos.acc * 3.28) + ' ft' : '')) + ')</span>' : '') + '</div>' + loc + '</div>' +
+      '<div class="sw-dcard"><label class="lab" for="sw-wo">Job / work order #</label><input type="text" id="sw-wo" autocomplete="off" autocapitalize="characters" placeholder="WO-12345" value="' + esc(wo) + '"></div>' +
+      '<div class="sw-dmsg ' + (DR.msgErr ? 'err' : 'ok') + '">' + esc(DR.msg || '') + '</div>' +
+      '<div class="sw-dbtns"><button class="cin" data-act="d-in"' + (DR.busy || open ? ' disabled' : '') + '>Check in</button><button class="cout" data-act="d-out"' + (DR.busy || !open ? ' disabled' : '') + '>Check out</button></div>' +
+      '<div class="sw-dcard"><div class="lab">Today</div>' + (DR.checks.length ? '<ul class="sw-dlist">' + DR.checks.slice().reverse().map(function (c) { return '<li><span><b>' + (c.kind === 'in' ? 'In' : 'Out') + '</b> · ' + esc(c.site || 'No job site') + (c.wo ? '<br><small>' + esc(c.wo) + '</small>' : '') + '</span><span>' + tm(c.t) + '</span></li>'; }).join('') + '</ul>' : '<p style="color:var(--muted);margin:6px 0 0">No check-ins yet today.</p>') + '</div>' +
+      '<p style="text-align:center;color:var(--muted);font-size:11px;margin-top:16px">Fleet Wolf · 626-384-9013 · fleetwolf.com</p></div>';
+    ensureStyle();
+  }
+  async function driveCheck(kind) {
+    if (DR.busy) return;
+    var woEl = driveEl && driveEl.querySelector('#sw-wo'), wo = woEl ? woEl.value.trim() : '';
+    if (kind === 'in' && !wo) { DR.msg = 'Enter the job or work order # first.'; DR.msgErr = true; return drawDrive(); }
+    var open = openCheck(); if (kind === 'out' && !wo && open) wo = open.wo || '';
+    DR.busy = true; DR.msg = 'Saving…'; DR.msgErr = false; drawDrive();
+    try {
+      if (!DR.demo && (!DR.pos || Date.now() - (DR.posAt || 0) > 2 * MIN)) { var p = (await phonePos()) || (DR.dev ? await truckPos(DR.dev) : null); if (p) { DR.pos = p; DR.posAt = Date.now(); locate(); } }
+      var rec = { type: 'swCheck', v: 1, kind: kind, t: new Date().toISOString(), dev: DR.dev, devName: DR.devName, user: DR.user, wo: wo,
+        lat: DR.pos ? +DR.pos.lat.toFixed(6) : null, lng: DR.pos ? +DR.pos.lng.toFixed(6) : null, acc: DR.pos && DR.pos.acc ? Math.round(DR.pos.acc) : null, src: DR.pos ? DR.pos.src : null,
+        site: DR.site ? DR.site.name : null, siteFt: DR.site ? Math.round(DR.site.ft) : null };
+      if (DR.demo || !hasApi()) { demoChecks.push({ kind: kind, t: Date.now(), wo: wo, site: rec.site }); DR.checks = demoChecks.slice(); }
+      else { await call('Add', { typeName: 'AddInData', entity: { addInId: ADDIN_ID, groups: [{ id: 'GroupCompanyId' }], details: rec } }); DR.checks.push({ kind: kind, t: Date.now(), wo: wo, site: rec.site }); }
+      DR.msg = (kind === 'in' ? 'Checked in' : 'Checked out') + ' at ' + tm(new Date()) + (rec.site ? ' · ' + rec.site : '') + '. The office can see it now.'; DR.msgErr = false;
+      if (kind === 'out' && woEl) woEl.value = '';
+    } catch (e) { DR.msg = 'Could not save: ' + e.message + '. Try again.'; DR.msgErr = true; }
+    DR.busy = false; drawDrive();
+    if (kind === 'out' && driveEl && driveEl.querySelector('#sw-wo')) driveEl.querySelector('#sw-wo').value = '';
+  }
+
+  // ---------- events ----------
+  function wire() {
+    if (wired) return; var root = $('swApp'); if (!root) return; wired = true;
+    root.addEventListener('click', function (e) {
+      var t = e.target;
+      var act = t.closest('[data-act]');
+      if (act && act.dataset.act === 'phone-close') { if (!t.closest('.sw-phone') || t.closest('.x')) { phoneOpen = false; render(); } return; }
+      if (act) {
+        var a = act.dataset.act;
+        if (a === 'd-in' || a === 'd-out') return driveCheck(a === 'd-in' ? 'in' : 'out');
+        if (a === 'refresh') return load(true);
+        if (a === 'print') return window.print();
+        if (a === 'csv') return csv();
+        if (a === 'phone') { phoneOpen = true; DR.started = false; return render(); }
+        if (a === 'proof-site') { siteSel = act.dataset.site; P.tab = 'proof'; savePrefs(); return render(); }
+      }
+      var m = t.closest('[data-mode]');
+      if (m) {
+        if (m.dataset.mode === 'live' && !hasApi()) return status('Live data works once Service Wolf is installed in MyGeotab. Sample data is showing.', true);
+        P.mode = m.dataset.mode; P.tech = 'all'; savePrefs(); return load(true);
+      }
+      var ms = t.closest('[data-map]'); if (ms) { P.mapStyle = ms.dataset.map; savePrefs(); mapW = 0; return render(); }
+      var tb = t.closest('[data-tab]'); if (tb) { P.tab = tb.dataset.tab; savePrefs(); return render(); }
+      var vv = t.closest('[data-visit]'); if (vv) { var was = P.tab; selId = vv.dataset.visit; P.tab = 'detail'; savePrefs(); render(); var w = $('swApp'); if (was !== 'detail' && w && w.scrollIntoView) w.scrollIntoView({ block: 'start' }); return; }
+    });
+    root.addEventListener('input', function (e) {
+      if (e.target.dataset.pref === 'buffer') { P.buffer = +e.target.value; var o = $('sw-buf'); if (o) o.textContent = P.buffer + ' ft'; clearTimeout(wire.t); wire.t = setTimeout(function () { savePrefs(); renderKeepFocus('buffer'); }, 60); }
+    });
+    root.addEventListener('change', function (e) {
+      var k = e.target.dataset.pref;
+      if (e.target.dataset.act === 'site') { siteSel = e.target.value; return render(); }
+      if (!k || k === 'buffer') return;
+      P[k] = e.target.type === 'checkbox' ? e.target.checked : (k === 'span' || k === 'minStop') ? +e.target.value : e.target.value;
+      savePrefs();
+      if (k === 'tech') return render();
+      load(true);
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && phoneOpen) { phoneOpen = false; render(); } });
+  }
+  function renderKeepFocus(pref) {
+    render();
+    var el = document.querySelector('#swApp [data-pref="' + pref + '"]'); if (el) el.focus();
+  }
+
+  // ---------- MyGeotab / Geotab Drive lifecycle ----------
+  function detectDrive(a, state) {
+    try {
+      if (/[?&]view=driver/.test(location.search)) return true;
+      if (a && a.mobile && typeof a.mobile.exists === 'function' && a.mobile.exists()) return true;
+      if (state && (state.device || state.driving !== undefined)) return true;
+      return /geotabdrive|drive\.geotab|[/#]drive/i.test(String(location.href) + ' ' + String(document.referrer || ''));
+    } catch (e) { return false; }
+  }
+  function start() {
+    if (isDrive) { DR.started = false; return render(); }
+    if (P.mode === 'live' && !hasApi()) P.mode = 'sample';
+    load(false);
+  }
+  function factory() {
+    return {
+      initialize: function (a, state, done) {
+        gotInit = true;
+        try { api = a; driveState = state; isDrive = detectDrive(a, state); ensureStyle(); wire(); } catch (e) { }
+        if (typeof done === 'function') done();
+      },
+      focus: function (a, state) {
+        gotInit = true;
+        try { api = a || api; driveState = state || driveState; if (!isDrive) isDrive = detectDrive(api, driveState); ensureStyle(); wire(); start(); }
+        catch (e) { status('Opening Service Wolf: ' + e.message, true); }
+      },
+      blur: function () { phoneOpen = false; }
+    };
+  }
+  window.geotab = window.geotab || {};
+  window.geotab.addin = window.geotab.addin || {};
+  ['serviceWolf', 'fleetWolfServiceWolf', 'jobCheckIn', 'serviceWolfCheckIn', 'fleetwolfServiceWolf'].forEach(function (n) { window.geotab.addin[n] = factory; });
+  try {
+    if (typeof Proxy === 'function') window.geotab.addin = new Proxy(window.geotab.addin, { get: function (t, k) { return (k in t) || typeof k !== 'string' ? t[k] : factory; } });
+  } catch (e) { }
+
+  // Outside MyGeotab (opened straight from GitHub Pages or a local preview): run on sample data.
+  window.addEventListener('load', function () {
+    setTimeout(function () {
+      if (gotInit) return;
+      var demoApi = window.SwDemoApi || null, addin = factory();
+      addin.initialize(demoApi, window.SwDemoState || {}, function () { addin.focus(demoApi, window.SwDemoState || {}); });
+    }, /[?&]demo=1/.test(location.search) ? 0 : 3000);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "name": "Service Wolf",
+  "supportEmail": "randy@fleetwolf.com",
+  "version": "1.0.0",
+  "items": [
+    {
+      "url": "https://rthomas91740-hash.github.io/Service-Wolf/index.html",
+      "path": "ActivityLink",
+      "category": "AddIns",
+      "menuName": {
+        "en": "Service Wolf"
+      }
+    },
+    {
+      "url": "https://rthomas91740-hash.github.io/Service-Wolf/index.html",
+      "path": "DriveAppLink/",
+      "menuName": {
+        "en": "Job Check-in"
+      }
+    }
+  ],
+  "isSigned": false
+}
