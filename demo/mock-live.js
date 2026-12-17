@@ -16,6 +16,7 @@
   function span(min) { var h = Math.floor(min / 60), m = Math.floor(min % 60); return '0' + h + ':' + (m < 10 ? '0' : '') + m + ':00'; }
   // device, driver, stop, nextTripStart, stop point (ft from yard)
   var legs = [
+    ['b2', 'UnknownDriverId', [0, 5], [5, 40], [5000, 2000]],  // overnight at Site A from 12:05 AM (axis should still start ~7 AM)
     ['b1', 'u1', [7, 2], [7, 40], [10, 5]],        // in the yard (hidden by "hide yard")
     ['b1', 'u1', [8, 5], [9, 20], [5010, 1990]],    // inside Site A
     ['b1', 'u1', [9, 45], [10, 50], [-3720, 3530]], // ~150 ft outside Site B

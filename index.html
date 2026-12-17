@@ -14,7 +14,7 @@
 // Geotab Drive runs this script before the page markup exists, so nothing touches the page until initialize/focus.
 (function () {
   'use strict';
-  var BUILD = '2026-12-16a';
+  var BUILD = '2026-12-16b';
   var ADDIN_ID = 'ayx96TFBWRo26zyDAJ40mVg'; // fixed id for this add-in's saved check-ins (AddInData). Not a secret.
   var LOGO_URL = 'https://rthomas91740-hash.github.io/service-wolf/logo.png';
   var MIN = 60000, HOUR = 3600000, DAY = 86400000, FT_PER_DEG = 364000, ASSOC_FT = 2640;
@@ -600,7 +600,9 @@
     var dayStart = +parseDay(P.day), dayEnd = dayStart + DAY;
     var day = list.filter(function (v) { return +v.arrive >= dayStart && +v.arrive < dayEnd; });
     if (!day.length) return '<div class="sw-empty">No stops on ' + dshort(dayStart) + '.</div>';
-    var lo = Math.min.apply(null, day.map(function (v) { return +v.arrive; })), hi = Math.max.apply(null, day.map(function (v) { return v.depart ? +v.depart : Date.now(); }));
+    // Start the axis at the first stop after 4 AM so one overnight stop doesn't squeeze the whole day; earlier blocks are clipped.
+    var morning = day.filter(function (v) { return v.arrive.getHours() >= 4; });
+    var lo = Math.min.apply(null, (morning.length ? morning : day).map(function (v) { return +v.arrive; })), hi = Math.max.apply(null, day.map(function (v) { return v.depart ? +v.depart : Date.now(); }));
     var h0 = Math.floor((lo - dayStart) / HOUR), h1 = Math.ceil((hi - dayStart) / HOUR);
     if (h1 - h0 < 4) h1 = h0 + 4;
     var a = dayStart + h0 * HOUR, b = dayStart + h1 * HOUR, span = b - a;
@@ -611,11 +613,13 @@
     var now = Date.now(), nowLine = now > a && now < b ? '<div class="sw-now" style="left:' + x(now) + '" title="Now"></div>' : '';
     var rows = D.techs.filter(function (t) { return byTech[t.id]; }).map(function (t) {
       var blocks = byTech[t.id].map(function (v) {
-        var g = grade(v), e = v.depart ? +v.depart : now, w = (e - v.arrive) / span * 100;
-        var idl = v.idle.map(function (s) { return '<div class="idl" style="left:' + ((s[0] - v.arrive) / (e - v.arrive) * 100) + '%;width:' + ((s[1] - s[0]) / (e - v.arrive) * 100) + '%"></div>'; }).join('');
-        var c = checkState(v), pin = v.cin ? '<div class="sw-pin ' + (c.k === 'ok' ? 'ok' : 'bad') + '" style="left:' + x(v.cin.t) + '" title="Phone check-in ' + tm(v.cin.t) + '"></div>' : '';
+        var g = grade(v), e = v.depart ? +v.depart : now, s0 = Math.max(+v.arrive, a);
+        if (e <= a) return '';
+        var w = (e - s0) / span * 100;
+        var idl = v.idle.filter(function (s) { return s[1] > s0; }).map(function (s) { var i0 = Math.max(s[0], s0); return '<div class="idl" style="left:' + ((i0 - s0) / (e - s0) * 100) + '%;width:' + ((s[1] - i0) / (e - s0) * 100) + '%"></div>'; }).join('');
+        var c = checkState(v), pin = v.cin && v.cin.t >= a ? '<div class="sw-pin ' + (c.k === 'ok' ? 'ok' : 'bad') + '" style="left:' + x(v.cin.t) + '" title="Phone check-in ' + tm(v.cin.t) + '"></div>' : '';
         var tip = v.siteName + ' — ' + GR[g].label + (v.distFt ? ' (' + fmtFt(v.distFt) + ')' : '') + '\n' + tm(v.arrive) + '–' + (v.depart ? tm(v.depart) : 'now') + ' · ' + dur(onSiteMin(v)) + (v.idle.length ? ' · idle ' + Math.round(idleMin(v)) + ' min' : '') + '\nCheck-in: ' + c.label;
-        return '<div class="sw-blk ' + g + '" data-visit="' + esc(v.id) + '" style="left:' + x(+v.arrive) + ';width:' + w + '%" title="' + esc(tip) + '">' + idl + (w > 5 ? '<span class="lbl">' + esc(v.site ? v.siteName.split(' ')[0] + ' ' + (v.siteName.split(' ')[1] || '') : 'Stop') + '</span>' : '') + '</div>' + pin;
+        return '<div class="sw-blk ' + g + '" data-visit="' + esc(v.id) + '" style="left:' + x(s0) + ';width:' + w + '%' + (s0 > +v.arrive ? ';border-top-left-radius:0;border-bottom-left-radius:0' : '') + '" title="' + esc(tip) + '">' + idl + (w > 5 ? '<span class="lbl">' + esc(v.site ? v.siteName.split(' ')[0] + ' ' + (v.siteName.split(' ')[1] || '') : 'Stop') + '</span>' : '') + '</div>' + pin;
       }).join('');
       return '<div class="sw-grow"><div class="who">' + esc(t.name) + '<small>' + esc(t.truck) + '</small></div><div class="sw-track">' + hours + blocks + nowLine + '</div></div>';
     }).join('');
